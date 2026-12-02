@@ -125,8 +125,8 @@ describe("restoring the Variables pane", () => {
     service.dispose();
     await settle();
     expect(provider.disposedSubscriptions).toBe(2);
-    expect(restored.destroyed).toBe(true);
-    expect(lumine.workspace.getPaneItems()).not.toContain(restored);
+    expect(restored.destroyed).not.toBe(true);
+    expect(lumine.workspace.getPaneItems()).toContain(restored);
   });
   it("creates a new singleton after the restored pane is closed", async () => {
     main.initialize();

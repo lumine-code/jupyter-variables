@@ -300,7 +300,11 @@ class Variables {
     // A destroyed wrapper throws from every getter; `destroyed` is the one
     // field that stays readable, and a kernel that is gone is no kernel.
     if (!kernel || kernel.destroyed) {
-      return this.renderMessage([<li>No kernel running</li>]);
+      return this.renderMessage([
+        <li>
+          {this.store.provider === null ? "Kernel service unavailable" : "No kernel running"}
+        </li>,
+      ]);
     }
 
     const isPythonKernel = kernel.language && kernel.language.toLowerCase() === "python";
@@ -315,6 +319,7 @@ class Variables {
 
     const variableStore = this.variableStore;
     const data = variableStore.filteredVariables;
+    const loading = variableStore.refreshing || variableStore.filtering;
 
     return (
       <div className="sidebar variables-panel">
@@ -387,24 +392,25 @@ class Variables {
           ) : null}
           {data.length === 0 ? (
             <div className="panel-empty-state">
-              <background-tips>
-                <ul className="centered background-message">
-                  <li
-                    className={
-                      !variableStore.refreshing && variableStore.lastRefreshError
-                        ? "text-error"
-                        : ""
-                    }
-                  >
-                    {variableStore.refreshing || variableStore.filtering
-                      ? "Loading variables…"
-                      : variableStore.lastRefreshError ||
+              {loading ? (
+                <div className="dock-loading" attributes={{ role: "status" }}>
+                  <span className="dock-loading-icon" attributes={{ "aria-hidden": "true" }}>
+                    <span className="icon icon-database" />
+                  </span>
+                  <span>Loading variables…</span>
+                </div>
+              ) : (
+                <background-tips>
+                  <ul className="centered background-message">
+                    <li className={variableStore.lastRefreshError ? "text-error" : ""}>
+                      {variableStore.lastRefreshError ||
                         (variableStore.filterText
                           ? "No variables match the filter."
                           : "No variables to display.")}
-                  </li>
-                </ul>
-              </background-tips>
+                    </li>
+                  </ul>
+                </background-tips>
+              )}
             </div>
           ) : null}
         </div>

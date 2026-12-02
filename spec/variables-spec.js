@@ -405,6 +405,7 @@ describe("variables panel", () => {
     return component;
   }
   it("says so when no kernel is running", async () => {
+    session.setProvider(fakeProvider(null));
     render();
     await settle();
     expect(component.element.textContent).toContain("No kernel running");
@@ -436,6 +437,29 @@ describe("variables panel", () => {
     render();
     await settle();
     expect(component.element.querySelector(".filter-editor lumine-text-editor")).toBeTruthy();
+  });
+  it("publishes the loading state while the first namespace request is pending", async () => {
+    const kernel = fakeKernel();
+    kernel.requests = [];
+    session.setProvider(fakeProvider(kernel));
+    render();
+    const store = session.storeFor();
+    const update = spyOn(store.emitter, "emit").and.callThrough();
+
+    store.fetchVariables();
+    expect(update).toHaveBeenCalledWith("did-update");
+    flush(component);
+    expect(component.element.querySelector(".dock-loading").textContent).toBe("Loading variables…");
+
+    kernel.requests[0].finish({
+      outputs: [
+        { output_type: "stream", name: "stdout", text: JSON.stringify(variables("total")) },
+      ],
+    });
+    await settle();
+    flush(component);
+    expect(component.element.querySelector(".dock-loading")).toBeNull();
+    expect(component.element.querySelector(".variable-name").textContent).toBe("total");
   });
   it("keeps controls above distinct empty namespace and filter results", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
