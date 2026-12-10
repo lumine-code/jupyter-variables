@@ -1,55 +1,187 @@
-let main;
-let outputRenderer;
+const path = require("node:path");
+const { CompositeDisposable, Disposable } = require("lumine");
+const { generationKernel, recordRequest, settle } = require("./request-fixture");
 
-function provider() {
+function kernel() {
+  return generationKernel({
+    language: "python",
+    destroyed: false,
+    requests: [],
+    request(specification) {
+      return recordRequest(this, specification);
+    },
+    onDidBecomeIdle: () => new Disposable(),
+  });
+}
+
+function provider(source = null) {
+  const changed = [];
+  const removed = [];
   return {
-    getActiveKernel: () => null,
-    onDidChangeKernel: () => ({ dispose() {} }),
-    onDidRemoveKernel: () => ({ dispose() {} }),
+    changed,
+    removed,
+    getActiveKernel: () => source,
+    onDidChangeKernel(callback) {
+      changed.push(callback);
+      return new Disposable();
+    },
+    onDidRemoveKernel(callback) {
+      removed.push(callback);
+      return new Disposable();
+    },
   };
 }
 
+function finish(request, name) {
+  request.finish({
+    outputs: [
+      {
+        output_type: "stream",
+        name: "stdout",
+        text: JSON.stringify([{ name, type: "int", repr: { text: "42" } }]),
+      },
+    ],
+  });
+}
+
 describe("variable service edge lifetime", () => {
-  beforeEach(() => {
-    main = require("../lib/main");
-    outputRenderer = require("../lib/output-renderer");
-    main.initialize();
-  });
-  afterEach(() => {
-    main.deactivate();
-    outputRenderer.set(null);
-  });
+  let main, outputRenderer, leases;
 
-  it("does not let a replaced provider's disposer clear the current provider", () => {
-    const previous = main.consumeJupyterKernel(provider());
-    const currentProvider = provider();
-    const current = main.consumeJupyterKernel(currentProvider);
-    previous.dispose();
-
-    expect(main.getSession().provider).toBe(currentProvider);
-    current.dispose();
+  beforeEach(async () => {
+    jasmine.useRealClock();
+    leases = new CompositeDisposable();
+    jasmine.attachToDOM(lumine.workspace.getElement());
+    const pack = await lumine.packages.activatePackage("jupyter-variables");
+    main = pack.mainModule;
+    outputRenderer = require(path.join(pack.path, "lib/output-renderer"));
+  });
+  afterEach(async () => {
+    leases.dispose();
+    await lumine.packages.deactivatePackage("jupyter-variables");
   });
 
-  it("safely disposes a provider edge after the package session has gone", () => {
+  function provide(name, service) {
+    const lease = lumine.packages.serviceHub.provide(name, "1.0.0", service);
+    leases.add(lease);
+    return lease;
+  }
+
+  it("returns to the previous kernel without reviving stale namespace results", async () => {
+    lumine.config.set("jupyter-variables.autoRefresh", false);
+    const previousKernel = kernel();
+    const previous = provider(previousKernel);
+    const obsolete = provide("jupyter.kernel", previous);
+    await settle();
+    const pane = await lumine.workspace.open(main.VARIABLES_URI);
+    const session = pane.session;
+    const previousStore = session.storeFor();
+    const previousLease = provide("jupyter.kernel", previous);
+    obsolete.dispose();
+    await settle();
+    expect(session.storeFor()).toBe(previousStore);
+    expect(previous.changed.length).toBe(1);
+    previousStore.fetchVariables();
+    const previousRequest = previousKernel.requests.at(-1);
+
+    const currentKernel = kernel();
+    const current = provider(currentKernel);
+    const currentLease = provide("jupyter.kernel", current);
+    await settle();
+    expect(session.provider).toBe(current);
+    expect(previousStore.destroyed).toBe(true);
+    expect(previousRequest.disposed).toBe(true);
+
+    const currentStore = session.storeFor();
+    currentStore.fetchVariables();
+    const currentRequest = currentKernel.requests.at(-1);
+    finish(currentRequest, "late-result");
+    currentLease.dispose();
+    await settle();
+
+    expect(session.provider).toBe(previous);
+    expect(session.kernel).toBe(previousKernel);
+    expect(currentStore.destroyed).toBe(true);
+    expect(currentRequest.disposed).toBe(true);
+    expect(currentStore.variables).toEqual([]);
+    const restoredStore = session.storeFor();
+    expect(restoredStore).not.toBe(previousStore);
+    expect(restoredStore.variables).toEqual([]);
+    previous.changed[0](currentKernel);
+    previous.removed[0](previousKernel);
+    expect(session.kernel).toBe(previousKernel);
+    expect(session.storeFor()).toBe(restoredStore);
+
+    restoredStore.fetchVariables();
+    finish(previousKernel.requests.at(-1), "restored");
+    await window.conditionPromise(
+      () => pane.element.querySelector(".variable-name")?.textContent === "restored",
+    );
+
+    previousLease.dispose();
+    await window.conditionPromise(() =>
+      pane.element.textContent.includes("Kernel service unavailable"),
+    );
+    expect(session.provider).toBeNull();
+    expect(session.stores.size).toBe(0);
+    expect(restoredStore.destroyed).toBe(true);
+  });
+
+  it("connects the previous kernel when the newest startup delivery is withdrawn before binding", async () => {
+    spyOn(lumine.packages, "hasLoadedInitialPackages").and.returnValue(true);
+    spyOn(lumine.packages, "hasActivatedInitialPackages").and.returnValue(false);
+    const previous = provider(kernel());
+    const retired = provider(kernel());
+    provide("jupyter.kernel", previous);
+    const newest = provide("jupyter.kernel", retired);
+    newest.dispose();
+    expect(main.getSession().provider).toBeNull();
+
+    await settle();
+    expect(main.getSession().provider).toBe(previous);
+    expect(previous.changed.length).toBe(1);
+    expect(retired.changed.length).toBe(0);
+  });
+
+  it("safely disposes a provider edge after the package session has gone", async () => {
     const edge = main.consumeJupyterKernel(provider());
-    main.deactivate();
+    await lumine.packages.deactivatePackage("jupyter-variables");
 
     expect(() => edge.dispose()).not.toThrow();
   });
 
-  it("does not let old optional service edges remove their replacements", () => {
-    const previousOutput = main.consumeJupyterOutput({});
+  it("falls back to live output and navigation services with exact same-object retirement", () => {
+    const previousOutput = {};
     const currentOutput = {};
-    const output = main.consumeJupyterOutput(currentOutput);
-    const previousExplorer = main.consumeJupyterExplorer({});
-    const currentExplorer = {};
-    const explorer = main.consumeJupyterExplorer(currentExplorer);
-    previousOutput.dispose();
-    previousExplorer.dispose();
-
+    const outputs = [];
+    leases.add(outputRenderer.onDidChange(() => outputs.push(outputRenderer.get())));
+    const obsoleteOutput = provide("jupyter.output", previousOutput);
+    const fallbackOutput = provide("jupyter.output", previousOutput);
+    const latestOutput = provide("jupyter.output", currentOutput);
+    obsoleteOutput.dispose();
     expect(outputRenderer.get()).toBe(currentOutput);
-    expect(main.getSession().explorer).toBe(currentExplorer);
-    output.dispose();
-    explorer.dispose();
+    latestOutput.dispose();
+    expect(outputRenderer.get()).toBe(previousOutput);
+    fallbackOutput.dispose();
+    expect(outputs).toEqual([previousOutput, currentOutput, previousOutput, null]);
+
+    const previousExplorer = { explore: jasmine.createSpy("previous navigation") };
+    const currentExplorer = { explore: jasmine.createSpy("current navigation") };
+    const obsoleteExplorer = provide("jupyter.explorer", previousExplorer);
+    const fallbackExplorer = provide("jupyter.explorer", previousExplorer);
+    const latestExplorer = provide("jupyter.explorer", currentExplorer);
+    const activeKernel = kernel();
+    const session = main.getSession();
+    obsoleteExplorer.dispose();
+    session.explore(activeKernel, "answer");
+    expect(currentExplorer.explore).toHaveBeenCalledOnceWith(activeKernel, "answer");
+    expect(previousExplorer.explore).not.toHaveBeenCalled();
+    latestExplorer.dispose();
+    session.explore(activeKernel, "answer");
+    expect(previousExplorer.explore).toHaveBeenCalledOnceWith(activeKernel, "answer");
+    fallbackExplorer.dispose();
+    expect(session.explorer).toBeNull();
+    session.explore(activeKernel, "unavailable");
+    expect(previousExplorer.explore).toHaveBeenCalledTimes(1);
+    expect(currentExplorer.explore).toHaveBeenCalledTimes(1);
   });
 });
