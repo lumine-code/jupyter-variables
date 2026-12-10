@@ -64,6 +64,15 @@ jobs:
         with:
           repository: lumine-code/jupyter-repl
           path: jupyter-repl
+      - uses: actions/checkout@v7
+        if: runner.os == 'Windows'
+        with:
+          repository: lumine-code/lumine
+          ref: master
+          path: lumine-process-core
+          sparse-checkout: /src/process-tree.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -98,6 +107,8 @@ jobs:
       - name: Exercise namespace reads, edits, idle refresh and restart with a real kernel
         working-directory: jupyter-variables
         timeout-minutes: 3
+        env:
+          LUMINE_TEST_CORE_PATH: ${{ runner.os == 'Windows' && format('{0}/lumine-process-core', github.workspace) || '' }}
         run: npm run test:python-session
 
   integration:

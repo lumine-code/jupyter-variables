@@ -10,6 +10,17 @@ const { execFileSync } = require("node:child_process");
 const peerRoot = process.env.LUMINE_TEST_JUPYTER_REPL;
 assert(peerRoot, "Set LUMINE_TEST_JUPYTER_REPL to the installed jupyter-repl checkout.");
 const peerRequire = Module.createRequire(path.join(path.resolve(peerRoot), "package.json"));
+let terminateWindowsProcessTree;
+if (process.platform === "win32") {
+  const corePath = process.env.LUMINE_TEST_CORE_PATH || process.env.LUMINE_RESOURCE_PATH;
+  assert(
+    corePath,
+    "Set LUMINE_TEST_CORE_PATH to the Lumine checkout containing the process helper.",
+  );
+  ({ terminateWindowsProcessTree } = require(
+    path.join(path.resolve(corePath), "src/process-tree.js"),
+  ));
+}
 const python = process.env.LUMINE_TEST_PYTHON || "python";
 const versions = JSON.parse(
   execFileSync(
@@ -66,7 +77,8 @@ global.lumine = {
 };
 const originalLoad = Module._load;
 Module._load = function (name, parent, isMain) {
-  if (name === "lumine") return { Emitter, Disposable, CompositeDisposable };
+  if (name === "lumine")
+    return { Emitter, Disposable, CompositeDisposable, terminateWindowsProcessTree };
   if (name === "./store" && parent?.filename.startsWith(peerLib + path.sep)) return editorStore;
   return originalLoad.call(this, name, parent, isMain);
 };
