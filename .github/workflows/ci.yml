@@ -65,7 +65,6 @@ jobs:
           repository: lumine-code/jupyter-repl
           path: jupyter-repl
       - uses: actions/checkout@v7
-        if: runner.os == 'Windows'
         with:
           repository: lumine-code/lumine
           ref: master
@@ -108,7 +107,7 @@ jobs:
         working-directory: jupyter-variables
         timeout-minutes: 3
         env:
-          LUMINE_TEST_CORE_PATH: ${{ runner.os == 'Windows' && format('{0}/lumine-process-core', github.workspace) || '' }}
+          LUMINE_TEST_CORE_PATH: ${{ github.workspace }}/lumine-process-core
         run: npm run test:python-session
 
   integration:
