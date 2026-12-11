@@ -21,6 +21,7 @@ function provider(source = null) {
     changed,
     removed,
     getActiveKernel: () => source,
+    getRunningKernels: () => (source ? [source] : []),
     onDidChangeKernel(callback) {
       changed.push(callback);
       return new Disposable();
@@ -75,13 +76,14 @@ describe("variable service edge lifetime", () => {
     const pane = await lumine.workspace.open(main.VARIABLES_URI);
     const session = pane.session;
     const previousStore = session.storeFor();
+    previousStore.fetchVariables();
+    const previousRequest = previousKernel.requests.at(-1);
     const previousLease = provide("jupyter.kernel", previous);
     obsolete.dispose();
     await settle();
     expect(session.storeFor()).toBe(previousStore);
     expect(previous.changed.length).toBe(1);
-    previousStore.fetchVariables();
-    const previousRequest = previousKernel.requests.at(-1);
+    expect(previousRequest.disposed).not.toBe(true);
 
     const currentKernel = kernel();
     const current = provider(currentKernel);
@@ -140,6 +142,63 @@ describe("variable service edge lifetime", () => {
     expect(main.getSession().provider).toBe(previous);
     expect(previous.changed.length).toBe(1);
     expect(retired.changed.length).toBe(0);
+  });
+
+  it("blocks callbacks and namespace requests as soon as the provider scope retires", async () => {
+    lumine.config.set("jupyter-variables.autoRefresh", false);
+    const previousKernel = kernel();
+    const previous = provider(previousKernel);
+    spyOn(previous, "getRunningKernels").and.callThrough();
+    provide("jupyter.kernel", previous);
+    await settle();
+    const retiredKernel = Object.assign(kernel(), { id: "retiring-kernel" });
+    const retired = provider(retiredKernel);
+    spyOn(retired, "getRunningKernels").and.callThrough();
+    const unexpected = kernel();
+    const session = main.getSession();
+    const listVariables = main
+      .provideMcpTools()
+      .find((tool) => tool.name === "ListJupyterVariables");
+    const observed = {};
+    let retiredStore;
+    const hub = lumine.packages.serviceHub;
+    leases.add(
+      hub.consume(
+        "spec.variable-kernel-cleanup",
+        "^1.0.0",
+        () =>
+          new Disposable(() => {
+            retired.changed[0](unexpected);
+            observed.kernel = session.kernel;
+            observed.store = session.storeFor();
+            retiredStore.fetchVariables();
+            observed.commandAvailable = lumine.commands.canDispatch(
+              lumine.workspace.getElement(),
+              "jupyter-variables:refresh",
+            );
+            observed.cached = listVariables.execute({ kernelId: retiredKernel.id }).status;
+          }),
+      ),
+    );
+    const publications = { registrations: new CompositeDisposable() };
+    leases.add(publications.registrations);
+    hub.provideForActivation("spec.variable-kernel-cleanup", { "1.0.0": {} }, publications);
+    hub.provideForActivation("jupyter.kernel", { "1.0.0": retired }, publications);
+    await settle();
+    retiredStore = session.storeFor();
+
+    publications.registrations.dispose();
+    await settle();
+
+    expect(observed.kernel).toBe(retiredKernel);
+    expect(observed.store).toBeNull();
+    expect(observed.commandAvailable).toBe(false);
+    expect(observed.cached).toBe("provider-unavailable");
+    expect(retired.getRunningKernels).not.toHaveBeenCalled();
+    expect(previous.getRunningKernels).not.toHaveBeenCalled();
+    expect(retiredKernel.requests).toEqual([]);
+    expect(retiredStore.destroyed).toBe(true);
+    expect(session.kernel).toBe(previousKernel);
   });
 
   it("safely disposes a provider edge after the package session has gone", async () => {

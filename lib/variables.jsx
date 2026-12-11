@@ -196,6 +196,7 @@ class Variables {
   };
 
   handleRefresh = () => {
+    this.store.reconcileProvider();
     this.variableStore?.fetchVariables();
   };
 
@@ -206,7 +207,7 @@ class Variables {
   // jupyter-explorer is another package; hand it the name through the service
   // it provides. With that package absent there is simply nothing to jump to.
   handleExplore = (name) => {
-    const kernel = this.store.kernel;
+    const kernel = this.store.liveKernel;
     if (kernel) {
       this.store.explore(kernel, name);
     }
@@ -257,7 +258,7 @@ class Variables {
       );
     }
 
-    const preview = this.variableStore.preview;
+    const preview = this.variableStore?.preview;
     const expanded = preview?.name === variable.name;
     return (
       <div
@@ -294,7 +295,7 @@ class Variables {
   }
 
   render() {
-    const kernel = this.store.kernel;
+    const kernel = this.store.liveKernel;
     if (this.destroyed) return <div className="sidebar variables-panel" />;
 
     // A destroyed wrapper throws from every getter; `destroyed` is the one
@@ -302,7 +303,7 @@ class Variables {
     if (!kernel || kernel.destroyed) {
       return this.renderMessage([
         <li>
-          {this.store.provider === null ? "Kernel service unavailable" : "No kernel running"}
+          {this.store.liveProvider === null ? "Kernel service unavailable" : "No kernel running"}
         </li>,
       ]);
     }
@@ -318,6 +319,7 @@ class Variables {
     }
 
     const variableStore = this.variableStore;
+    if (!variableStore) return <div className="sidebar variables-panel" />;
     const data = variableStore.filteredVariables;
     const loading = variableStore.refreshing || variableStore.filtering;
 
