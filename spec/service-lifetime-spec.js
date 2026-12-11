@@ -208,6 +208,56 @@ describe("variable service edge lifetime", () => {
     expect(() => edge.dispose()).not.toThrow();
   });
 
+  for (const withFallback of [true, false]) {
+    const expected = withFallback ? "live:42" : "42";
+    it(`shows ${expected} in the table during earlier output-provider cleanup`, async () => {
+      lumine.config.set("jupyter-variables.autoRefresh", false);
+      const source = kernel();
+      provide("jupyter.kernel", provider(source));
+      const fallback = withFallback ? { ansiNodes: (text) => `live:${text}` } : null;
+      if (fallback) provide("jupyter.output", fallback);
+
+      const pane = await lumine.workspace.open(main.VARIABLES_URI);
+      const etch = require("@lumine-code/etch");
+      const publications = { registrations: new CompositeDisposable() };
+      leases.add(publications.registrations);
+      const hub = lumine.packages.serviceHub;
+      const text = () => pane.element.querySelector(".variable-value")?.textContent;
+      const retiring = {
+        ansiNodes: jasmine
+          .createSpy("retired renderer")
+          .and.callFake((value) => `retiring:${value}`),
+      };
+      let duringCleanup;
+      leases.add(
+        hub.consume(
+          "spec.before-variable-output",
+          "1.0.0",
+          () =>
+            new Disposable(() => {
+              etch.updateSync(pane.component);
+              duringCleanup = text();
+            }),
+        ),
+      );
+      hub.provideForActivation("spec.before-variable-output", { "1.0.0": {} }, publications);
+      hub.provideForActivation("jupyter.output", { "1.0.0": retiring }, publications);
+      pane.session.storeFor().fetchVariables();
+      finish(source.requests.at(-1), "answer");
+      await window.conditionPromise(() => text() === "retiring:42");
+      retiring.ansiNodes.calls.reset();
+      const announced = [];
+      leases.add(outputRenderer.onDidChange(() => announced.push(outputRenderer.get())));
+
+      publications.registrations.dispose();
+      await window.conditionPromise(() => text() === expected);
+
+      expect(duringCleanup).toBe(expected);
+      expect(retiring.ansiNodes).not.toHaveBeenCalled();
+      expect(announced).toEqual([fallback]);
+    });
+  }
+
   it("falls back to live output and navigation services with exact same-object retirement", () => {
     const previousOutput = {};
     const currentOutput = {};
