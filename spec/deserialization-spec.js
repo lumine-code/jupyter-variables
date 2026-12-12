@@ -59,6 +59,74 @@ describe("restoring the Variables pane", () => {
     }
     loadedPackage = null;
   });
+  it("adopts the session's restored item once without scanning unrelated tabs", () => {
+    main.initialize();
+    const workspace = lumine.workspace;
+    const item = new VariablesPane(main.getSession());
+    workspace.getRightDock().getActivePane().addItem(item);
+    const scan = spyOn(workspace, "getPaneItems").and.callThrough();
+    const lookup = spyOn(workspace, "getPaneItemsForURI").and.callThrough();
+    expect(main.deserializeVariablesPane()).toBe(item);
+    expect(main.deserializeVariablesPane()).toBe(item);
+    expect(lookup).toHaveBeenCalledOnceWith(main.VARIABLES_URI);
+    expect(scan).not.toHaveBeenCalled();
+    main.deactivate();
+    expect(item.isDestroyed()).toBeTrue();
+    expect(workspace.paneForItem(item)).toBeUndefined();
+  });
+
+  it("does not adopt or destroy a different session's item with the same URI", () => {
+    const other = new VariablesSession();
+    const item = new VariablesPane(other);
+    try {
+      lumine.workspace.getLeftDock().getActivePane().addItem(item);
+      const current = main.deserializeVariablesPane();
+      expect(current).not.toBe(item);
+      main.deactivate();
+      expect(current.isDestroyed()).toBeTrue();
+      expect(item.isDestroyed()).toBeFalse();
+    } finally {
+      item.destroy();
+      other.destroy();
+    }
+  });
+
+  it("retains a new session opened during the previous session's teardown", () => {
+    main.activate();
+    const item = main.deserializeVariablesPane();
+    lumine.workspace.getRightDock().getActivePane().addItem(item);
+    const previous = main.consumeJupyterOutput({});
+    const service = {};
+    let replacement;
+    item.onDidDestroy(() => {
+      replacement = main.deserializeVariablesPane();
+      main.consumeJupyterOutput(service);
+    });
+    main.deactivate();
+    previous.dispose();
+    expect(require("../lib/output-renderer").get()).toBe(service);
+    expect(item.session.destroyed).toBeTrue();
+    expect(main.getSession()).toBe(replacement.session);
+    expect(replacement.session).not.toBe(item.session);
+    expect(main.deserializeVariablesPane()).toBe(replacement);
+    expect(replacement.isDestroyed()).toBeFalse();
+  });
+
+  it("releases the tab and session even when the component fails during cleanup", () => {
+    main.activate();
+    const item = main.deserializeVariablesPane();
+    lumine.workspace.getRightDock().getActivePane().addItem(item);
+    const destroy = item.component.destroy.bind(item.component);
+    spyOn(item.component, "destroy").and.callFake(() => {
+      destroy();
+      throw new Error("component cleanup failed");
+    });
+    expect(() => main.deactivate()).toThrowError("component cleanup failed");
+    expect(item.session.destroyed).toBeTrue();
+    expect(item.emitter.disposed).toBeTrue();
+    expect(lumine.workspace.paneForItem(item)).toBeUndefined();
+  });
+
   it("declares the deserializer method named by its serialized state", async () => {
     expect(manifest.deserializers[DESERIALIZER]).toBe("deserializeVariablesPane");
     expect(typeof main.deserializeVariablesPane).toBe("function");
