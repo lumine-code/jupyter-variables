@@ -235,13 +235,19 @@ async function preparePython({
     await download(asset, archive, { fetch, signal, token: env.GITHUB_TOKEN });
     signal?.throwIfAborted();
     if (platform === "win32") {
+      // The runner can expose a PowerShell 7 Archive module to Windows
+      // PowerShell. Use the .NET Framework ZIP API directly in that host.
       run(
         "powershell",
         [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "Expand-Archive -LiteralPath $env:LUMINE_PYTHON_ARCHIVE -DestinationPath $env:LUMINE_PYTHON_PAYLOAD",
+          [
+            "$ErrorActionPreference = 'Stop'",
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+            "[System.IO.Compression.ZipFile]::ExtractToDirectory($env:LUMINE_PYTHON_ARCHIVE, $env:LUMINE_PYTHON_PAYLOAD)",
+          ].join("; "),
         ],
         {
           env: { ...env, LUMINE_PYTHON_ARCHIVE: archive, LUMINE_PYTHON_PAYLOAD: payload },

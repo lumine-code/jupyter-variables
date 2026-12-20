@@ -543,6 +543,23 @@ for (const platform of ["win32", "linux", "darwin"]) {
         } else {
           calls.push("extract");
           assert.equal(command, platform === "win32" ? "powershell" : "tar");
+          if (platform === "win32") {
+            assert.deepEqual(args.slice(0, -1), ["-NoProfile", "-NonInteractive", "-Command"]);
+            assert.match(args.at(-1), /\$ErrorActionPreference = 'Stop'/);
+            assert.match(args.at(-1), /Add-Type -AssemblyName System\.IO\.Compression\.FileSystem/);
+            assert.match(
+              args.at(-1),
+              /\[System\.IO\.Compression\.ZipFile\]::ExtractToDirectory\(\$env:LUMINE_PYTHON_ARCHIVE, \$env:LUMINE_PYTHON_PAYLOAD\)$/,
+            );
+            assert.equal(
+              path.basename(options.env.LUMINE_PYTHON_ARCHIVE),
+              selectAsset(platform, "x64").filename,
+            );
+            assert.equal(
+              options.env.LUMINE_PYTHON_PAYLOAD,
+              path.join(path.dirname(options.env.LUMINE_PYTHON_ARCHIVE), "payload"),
+            );
+          }
         }
       },
     });
@@ -593,8 +610,8 @@ test("cancellation after the verified download cannot start extraction or the sy
   assert.deepEqual(fs.readdirSync(cache.temp), []);
 });
 
-test("download and original-installer failures clean only the owned staging directory", async (t) => {
-  for (const failure of ["download", "install"]) {
+test("download, extraction and original-installer failures clean only the owned staging directory", async (t) => {
+  for (const failure of ["download", "extract", "install"]) {
     const cache = runner(t, "win32");
     const sentinel = path.join(cache.temp, "unrelated-file");
     fs.writeFileSync(sentinel, "preserve me");
@@ -608,6 +625,10 @@ test("download and original-installer failures clean only the owned staging dire
           fs.writeFileSync(archive, "verified fixture");
         },
         run(command, args) {
+          if (failure === "extract") {
+            assert.ok(args.includes("-Command"));
+            throw new Error("extract failed");
+          }
           if (args.includes("./setup.ps1")) throw new Error("install failed");
         },
       }),
