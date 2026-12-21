@@ -355,7 +355,10 @@ class Variables {
             </button>
           </div>
         </div>
-        <div className="variable-wrapper" attributes={{ "data-scrollbar": "auto" }}>
+        <div
+          className="variable-wrapper"
+          attributes={{ "data-scrollbar": "auto", "data-scroll-wheel": "" }}
+        >
           <table className="variable-table">
             <thead>
               <tr className="variable-header">
