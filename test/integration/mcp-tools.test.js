@@ -69,8 +69,8 @@ describe("cached variable MCP tools", () => {
       "kernel-not-found",
     );
     assert.equal(session.stores.size, 0);
-    assert.ok(!(kernels[1].request.mock.callCount() > 0));
-    assert.ok(!(kernels[1].onDidBecomeIdle.mock.callCount() > 0));
+    assert.equal(kernels[1].request.mock.callCount(), 0);
+    assert.equal(kernels[1].onDidBecomeIdle.mock.callCount(), 0);
     assert.equal(tools.ListJupyterVariables.annotations.readOnlyHint, true);
   });
   it("reads the requested kernel, ignores the panel filter and detaches its snapshot", async () => {
@@ -117,7 +117,7 @@ describe("cached variable MCP tools", () => {
       }).variables.length,
       1,
     );
-    assert.ok(!(kernels[1].request.mock.callCount() > 0));
+    assert.equal(kernels[1].request.mock.callCount(), 0);
   });
   it("distinguishes a missing cache from a successfully cached empty namespace", async () => {
     const store = session.storeFor(kernels[0]);
@@ -152,7 +152,7 @@ describe("cached variable MCP tools", () => {
     });
     assert.equal(result.status, "unsupported-kernel");
     assert.ok(result.reason.includes("Python"));
-    assert.ok(!(kernels[0].request.mock.callCount() > 0));
+    assert.equal(kernels[0].request.mock.callCount(), 0);
   });
   it("marks known changes and failed refreshes stale and unknown baselines uncertain", async () => {
     const store = session.storeFor(kernels[0]);
@@ -222,7 +222,7 @@ describe("cached variable MCP tools", () => {
     assert.equal(result.stale, true);
     assert.equal(result.refreshing, true);
     assert.equal(result.variables[0].repr.text, "3");
-    assert.ok(!(kernels[0].request.mock.callCount() > 0));
+    assert.equal(kernels[0].request.mock.callCount(), 0);
   });
   it("paginates and bounds encoded response bytes, including escaped and Unicode text", async () => {
     const store = session.storeFor(kernels[0]);
