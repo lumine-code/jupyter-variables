@@ -66,11 +66,50 @@ describe("edit refresh coalescing", () => {
   let store;
   const scans = () => source.requests.filter((request) => request.watch);
   const edits = () => source.requests.filter((request) => !request.watch);
+  let clock;
+
   function enableAuto() {
     store.toggleAutoRefresh();
     snapshot(scans()[0]);
+    return settle();
   }
-  let clock;
+
+  function startEdit(value = "42") {
+    store.editVariable("value", value);
+    return settle();
+  }
+
+  async function completeAutoEdit() {
+    await enableAuto();
+    await startEdit();
+    edited(edits()[0]);
+    await settle();
+  }
+
+  async function editDuringInitialScan() {
+    store.toggleAutoRefresh();
+    await settle();
+    await startEdit();
+    edited(edits()[0]);
+    await settle();
+    source.emitIdle();
+    await settle();
+  }
+
+  async function autoEditAwaitingReply() {
+    await enableAuto();
+    await startEdit();
+    const edit = edits()[0];
+    edit.receive({ output_type: "status", execution_state: "idle" });
+    await settle();
+    return edit;
+  }
+
+  function advance(ms) {
+    clock.tick(ms);
+    return settle();
+  }
+
   beforeEach((t) => {
     clock = t.mock.timers;
     clock.enable({ apis: ["setTimeout"] });
@@ -80,8 +119,7 @@ describe("edit refresh coalescing", () => {
   });
   afterEach(() => store.destroy());
   it("uses the Auto idle scan for an edit in either protocol channel order", async () => {
-    enableAuto();
-    await settle();
+    await enableAuto();
     for (const idleFirst of [false, true]) {
       const before = scans().length;
       store.editVariable("value", "42");
@@ -95,53 +133,31 @@ describe("edit refresh coalescing", () => {
       assert.equal(scans().length, before + 1);
       snapshot(scans().at(-1), 42);
       await settle();
-      clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-      await settle();
+      await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
       assert.equal(scans().length, before + 1);
       assert.equal(store.refreshing, false);
     }
   });
   it("does not add a fallback when Auto refreshed after idle but before a late shell reply", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    const edit = edits()[0];
-    edit.receive({
-      output_type: "status",
-      execution_state: "idle",
-    });
-    await settle();
-    clock.tick(200);
-    await settle();
+    const edit = await autoEditAwaitingReply();
+    await advance(200);
     source.emitIdle();
     await settle();
     snapshot(scans().at(-1), 42);
     await settle();
-    clock.tick(150);
-    await settle();
+    await advance(150);
     edit.receive({
       stream: "status",
       data: "ok",
     });
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 2);
     assert.equal(store._editRefreshTimer, null);
     assert.equal(store.variables[0].repr.text, "42");
   });
   it("keeps the fallback when a scan after the edit's idle failed", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    const edit = edits()[0];
-    edit.receive({
-      output_type: "status",
-      execution_state: "idle",
-    });
-    await settle();
+    const edit = await autoEditAwaitingReply();
     source.emitIdle();
     await settle();
     scans().at(-1).receive({
@@ -154,63 +170,42 @@ describe("edit refresh coalescing", () => {
       data: "ok",
     });
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS);
     assert.equal(scans().length, 3);
   });
   it("refreshes once through the fallback when a watch suppresses the idle notification", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS - 1);
-    await settle();
+    await completeAutoEdit();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS - 1);
     assert.equal(scans().length, 1);
-    clock.tick(1);
-    await settle();
+    await advance(1);
     assert.equal(scans().length, 2);
     snapshot(scans()[1], 42);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 2);
   });
   it("lets a manual refresh consume the edit fallback", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
+    await completeAutoEdit();
     store.fetchVariables();
     await settle();
     snapshot(scans().at(-1), 42);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 2);
     assert.equal(store._editRefreshTimer, null);
   });
   it("coalesces concurrent completed edits into one bounded fallback", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "41");
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
+    await enableAuto();
+    await startEdit("41");
+    await startEdit();
     edited(edits()[0]);
     await settle();
-    clock.tick(150);
-    await settle();
+    await advance(150);
     edited(edits()[1], true);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS - 1);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS - 1);
     assert.equal(scans().length, 1);
-    clock.tick(1);
-    await settle();
+    await advance(1);
     assert.equal(scans().length, 2);
     snapshot(scans()[1], 42);
     await settle();
@@ -239,14 +234,7 @@ describe("edit refresh coalescing", () => {
     assert.equal(store.refreshing, false);
   });
   it("does not lose an edit refresh behind an older namespace scan", async () => {
-    store.toggleAutoRefresh();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
-    source.emitIdle();
-    await settle();
+    await editDuringInitialScan();
     assert.equal(scans().length, 1);
     assert.equal(store._editRefreshTimer, null);
     snapshot(scans()[0], 0);
@@ -255,8 +243,7 @@ describe("edit refresh coalescing", () => {
     assert.equal(scans().length, 2);
     snapshot(scans()[1], 42);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 2);
     assert.equal(store.variables[0].repr.text, "42");
   });
@@ -284,8 +271,7 @@ describe("edit refresh coalescing", () => {
     assert.equal(store.lastRefreshError, null);
   });
   it("keeps foreign and silent idle changes authoritative even with unchanged cache metadata", async () => {
-    enableAuto();
-    await settle();
+    await enableAuto();
     const count = store.cachedExecutionCount;
     const time = store.cachedExecutionTime;
     source.emitIdle();
@@ -298,16 +284,10 @@ describe("edit refresh coalescing", () => {
     assert.equal(store.variables[0].repr.text, "42");
   });
   it("cancels a hidden panel's fallback and refreshes when it is shown again", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
+    await completeAutoEdit();
     store.setActive(false);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 1);
     assert.equal(store._editRefreshTimer, null);
     assert.equal(store.refreshing, false);
@@ -316,60 +296,42 @@ describe("edit refresh coalescing", () => {
     assert.equal(scans().length, 2);
   });
   it("does not arm an automatic fallback when the edit completes after hiding", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
+    await enableAuto();
+    await startEdit();
     store.setActive(false);
     await settle();
     edited(edits()[0]);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 1);
     assert.equal(store._editRefreshTimer, null);
   });
   it("cancels queued and timed refreshes on destroy", async () => {
-    store.toggleAutoRefresh();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
-    source.emitIdle();
-    await settle();
+    await editDuringInitialScan();
     snapshot(scans()[0]);
     store.destroy();
     await settle();
     await Promise.resolve();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 1);
     assert.equal(store._editRefreshTimer, null);
     assert.equal(store.refreshing, false);
     assert.equal(source.idle.size, 0);
   });
   it("refreshes immediately when Auto is switched off during the fallback", async () => {
-    enableAuto();
-    await settle();
-    store.editVariable("value", "42");
-    await settle();
-    edited(edits()[0]);
-    await settle();
+    await completeAutoEdit();
     store.toggleAutoRefresh();
     await settle();
     assert.equal(scans().length, 2);
     snapshot(scans()[1], 42);
     await settle();
-    clock.tick(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
-    await settle();
+    await advance(VariablesStore.EDIT_REFRESH_FALLBACK_MS * 2);
     assert.equal(scans().length, 2);
     assert.equal(store._editRefreshTimer, null);
     assert.equal(source.idle.size, 0);
   });
   it("preserves explicit Auto-off edit refreshes even after the panel hides", async () => {
-    store.editVariable("value", "42");
-    await settle();
+    await startEdit();
     store.setActive(false);
     await settle();
     edited(edits()[0]);
