@@ -59,7 +59,7 @@ jobs:
           repository: lumine-code/lumine
           ref: master
           path: lumine-process-core
-          sparse-checkout: /src/process-tree.js
+          sparse-checkout: /src/platform/process/process-tree.js
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@v7

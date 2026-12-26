@@ -12,7 +12,9 @@ assert(peerRoot, "Set LUMINE_TEST_JUPYTER_REPL to the installed jupyter-repl che
 const peerRequire = Module.createRequire(path.join(path.resolve(peerRoot), "package.json"));
 const corePath = process.env.LUMINE_TEST_CORE_PATH || process.env.LUMINE_RESOURCE_PATH;
 assert(corePath, "Set LUMINE_TEST_CORE_PATH to the Lumine core checkout.");
-const { terminateOwnedProcess } = require(path.resolve(corePath, "src/process-tree.js"));
+const { terminateOwnedProcess } = require(
+  path.resolve(corePath, "src/platform/process/process-tree.js"),
+);
 const python = process.env.LUMINE_TEST_PYTHON || "python";
 const versions = JSON.parse(
   execFileSync(
