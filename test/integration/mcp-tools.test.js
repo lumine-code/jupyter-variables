@@ -54,7 +54,7 @@ describe("cached variable MCP tools", () => {
     maxBytes = MAX_RESPONSE_BYTES;
   });
   afterEach(() => session.destroy());
-  it("requires an explicit kernel and never creates or refreshes an inactive store", async () => {
+  it("requires an explicit kernel and never creates or refreshes an inactive store", () => {
     assert.throws(() => tools.ListJupyterVariables.execute({}), /kernelId/);
     assert.equal(
       tools.ListJupyterVariables.execute({

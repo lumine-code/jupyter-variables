@@ -70,10 +70,7 @@ describe("restoring the Variables pane", () => {
     const lookup = t.mock.method(workspace, "getPaneItemsForURI");
     assert.equal(main.deserializeVariablesPane(), item);
     assert.equal(main.deserializeVariablesPane(), item);
-    assert.deepEqual(
-      lookup.mock.calls.map((call) => call.arguments),
-      [[main.VARIABLES_URI]],
-    );
+    assert.deepEqual(globalThis.callArgs(lookup), [[main.VARIABLES_URI]]);
     assert.equal(scan.mock.callCount(), 0);
     main.deactivate();
     assert.equal(item.isDestroyed(), true);
@@ -132,7 +129,7 @@ describe("restoring the Variables pane", () => {
     assert.equal(lumine.workspace.paneForItem(item), undefined);
   });
 
-  it("declares the deserializer method named by its serialized state", async () => {
+  it("declares the deserializer method named by its serialized state", () => {
     assert.equal(manifest.deserializers[DESERIALIZER], "deserializeVariablesPane");
     assert.equal(typeof main.deserializeVariablesPane, "function");
   });

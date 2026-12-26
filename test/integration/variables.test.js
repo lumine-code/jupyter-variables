@@ -463,11 +463,7 @@ describe("variables panel", () => {
     const update = t.mock.method(store.emitter, "emit");
 
     store.fetchVariables();
-    assert.ok(
-      update.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, ["did-update"]),
-      ),
-    );
+    globalThis.assertCalledWith(update, "did-update");
     flush(component);
     assert.equal(
       component.element.querySelector(".dock-loading").textContent,

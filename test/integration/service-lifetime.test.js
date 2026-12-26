@@ -281,17 +281,11 @@ describe("variable service edge lifetime", () => {
     const session = main.getSession();
     obsoleteExplorer.dispose();
     session.explore(activeKernel, "answer");
-    assert.deepEqual(
-      currentExplorer.explore.mock.calls.map((call) => call.arguments),
-      [[activeKernel, "answer"]],
-    );
+    assert.deepEqual(globalThis.callArgs(currentExplorer.explore), [[activeKernel, "answer"]]);
     assert.equal(previousExplorer.explore.mock.callCount(), 0);
     latestExplorer.dispose();
     session.explore(activeKernel, "answer");
-    assert.deepEqual(
-      previousExplorer.explore.mock.calls.map((call) => call.arguments),
-      [[activeKernel, "answer"]],
-    );
+    assert.deepEqual(globalThis.callArgs(previousExplorer.explore), [[activeKernel, "answer"]]);
     fallbackExplorer.dispose();
     assert.equal(session.explorer, null);
     session.explore(activeKernel, "unavailable");
