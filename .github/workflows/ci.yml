@@ -71,7 +71,7 @@ jobs:
             jupyter-repl/package-lock.json
       - name: Check the official Python transport bootstrap
         working-directory: jupyter-variables
-        run: node --test script/prepare-python.test.js
+        run: npm run test:unit
       - name: Prepare the exact official Python tool cache
         working-directory: jupyter-variables
         env:
@@ -101,14 +101,13 @@ jobs:
         run: npm run test:python-session
 
   integration:
-    # Run the Jasmine spec suite inside a real Lumine build. The specs use the
+    # Run the editor integration tests inside a real Lumine build. The specs use the
     # editor runtime (lumine config/notifications, the watchFile path-watcher), so
     # this is the single place they run in CI.
     name: Lumine integration specs
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_TEST_LIVE_PYTHON: "true"
     steps:
       - uses: actions/checkout@v7
@@ -125,7 +124,7 @@ jobs:
           cache-dependency-path: lumine/package-lock.json
       - name: Check the official Python transport bootstrap
         working-directory: jupyter-variables
-        run: node --test script/prepare-python.test.js
+        run: npm run test:unit
       - name: Prepare the exact official Python tool cache
         working-directory: jupyter-variables
         env:
@@ -166,7 +165,7 @@ jobs:
       - name: Rebuild native modules for Electron
         working-directory: lumine
         run: npm run build
-      - name: Run the Jasmine spec suite
+      - name: Run the editor integration tests
         working-directory: lumine
         timeout-minutes: 20
-        run: xvfb-run --auto-servernum npm start -- --test ../jupyter-variables/spec
+        run: xvfb-run --auto-servernum node script/test-renderer.js ../jupyter-variables/test/integration

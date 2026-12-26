@@ -38,11 +38,14 @@
     "lib",
     "menus",
     "script",
-    "spec",
+    "test/helpers",
+    "test/integration",
     "styles"
   ],
   "scripts": {
-    "test": "lumine --test spec",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"test/unit/**/*.test.js\"",
+    "test:integration": "lumine --test test/integration",
     "test:python-session": "node script/check-python-session.js",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",

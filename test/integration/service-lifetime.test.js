@@ -1,6 +1,8 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const { CompositeDisposable, Disposable } = require("lumine");
-const { generationKernel, recordRequest, settle } = require("./request-fixture");
+const { generationKernel, recordRequest, settle } = require("../helpers/request-fixture");
 
 function kernel() {
   return generationKernel({
@@ -49,9 +51,8 @@ describe("variable service edge lifetime", () => {
   let main, outputRenderer, leases;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     leases = new CompositeDisposable();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
     const pack = await lumine.packages.activatePackage("jupyter-variables");
     main = pack.mainModule;
     outputRenderer = require(path.join(pack.path, "lib/output-renderer"));
@@ -81,17 +82,17 @@ describe("variable service edge lifetime", () => {
     const previousLease = provide("jupyter.kernel", previous);
     obsolete.dispose();
     await settle();
-    expect(session.storeFor()).toBe(previousStore);
-    expect(previous.changed.length).toBe(1);
-    expect(previousRequest.disposed).not.toBe(true);
+    assert.equal(session.storeFor(), previousStore);
+    assert.equal(previous.changed.length, 1);
+    assert.notEqual(previousRequest.disposed, true);
 
     const currentKernel = kernel();
     const current = provider(currentKernel);
     const currentLease = provide("jupyter.kernel", current);
     await settle();
-    expect(session.provider).toBe(current);
-    expect(previousStore.destroyed).toBe(true);
-    expect(previousRequest.disposed).toBe(true);
+    assert.equal(session.provider, current);
+    assert.equal(previousStore.destroyed, true);
+    assert.equal(previousRequest.disposed, true);
 
     const currentStore = session.storeFor();
     currentStore.fetchVariables();
@@ -100,18 +101,18 @@ describe("variable service edge lifetime", () => {
     currentLease.dispose();
     await settle();
 
-    expect(session.provider).toBe(previous);
-    expect(session.kernel).toBe(previousKernel);
-    expect(currentStore.destroyed).toBe(true);
-    expect(currentRequest.disposed).toBe(true);
-    expect(currentStore.variables).toEqual([]);
+    assert.equal(session.provider, previous);
+    assert.equal(session.kernel, previousKernel);
+    assert.equal(currentStore.destroyed, true);
+    assert.equal(currentRequest.disposed, true);
+    assert.deepEqual(currentStore.variables, []);
     const restoredStore = session.storeFor();
-    expect(restoredStore).not.toBe(previousStore);
-    expect(restoredStore.variables).toEqual([]);
+    assert.notEqual(restoredStore, previousStore);
+    assert.deepEqual(restoredStore.variables, []);
     previous.changed[0](currentKernel);
     previous.removed[0](previousKernel);
-    expect(session.kernel).toBe(previousKernel);
-    expect(session.storeFor()).toBe(restoredStore);
+    assert.equal(session.kernel, previousKernel);
+    assert.equal(session.storeFor(), restoredStore);
 
     restoredStore.fetchVariables();
     finish(previousKernel.requests.at(-1), "restored");
@@ -123,37 +124,37 @@ describe("variable service edge lifetime", () => {
     await window.conditionPromise(() =>
       pane.element.textContent.includes("Kernel service unavailable"),
     );
-    expect(session.provider).toBeNull();
-    expect(session.stores.size).toBe(0);
-    expect(restoredStore.destroyed).toBe(true);
+    assert.equal(session.provider, null);
+    assert.equal(session.stores.size, 0);
+    assert.equal(restoredStore.destroyed, true);
   });
 
-  it("connects the previous kernel when the newest startup delivery is withdrawn before binding", async () => {
-    spyOn(lumine.packages, "hasLoadedInitialPackages").and.returnValue(true);
-    spyOn(lumine.packages, "hasActivatedInitialPackages").and.returnValue(false);
+  it("connects the previous kernel when the newest startup delivery is withdrawn before binding", async (t) => {
+    t.mock.method(lumine.packages, "hasLoadedInitialPackages", () => true);
+    t.mock.method(lumine.packages, "hasActivatedInitialPackages", () => false);
     const previous = provider(kernel());
     const retired = provider(kernel());
     provide("jupyter.kernel", previous);
     const newest = provide("jupyter.kernel", retired);
     newest.dispose();
-    expect(main.getSession().provider).toBeNull();
+    assert.equal(main.getSession().provider, null);
 
     await settle();
-    expect(main.getSession().provider).toBe(previous);
-    expect(previous.changed.length).toBe(1);
-    expect(retired.changed.length).toBe(0);
+    assert.equal(main.getSession().provider, previous);
+    assert.equal(previous.changed.length, 1);
+    assert.equal(retired.changed.length, 0);
   });
 
-  it("blocks callbacks and namespace requests as soon as the provider scope retires", async () => {
+  it("blocks callbacks and namespace requests as soon as the provider scope retires", async (t) => {
     lumine.config.set("jupyter-variables.autoRefresh", false);
     const previousKernel = kernel();
     const previous = provider(previousKernel);
-    spyOn(previous, "getRunningKernels").and.callThrough();
+    t.mock.method(previous, "getRunningKernels");
     provide("jupyter.kernel", previous);
     await settle();
     const retiredKernel = Object.assign(kernel(), { id: "retiring-kernel" });
     const retired = provider(retiredKernel);
-    spyOn(retired, "getRunningKernels").and.callThrough();
+    t.mock.method(retired, "getRunningKernels");
     const unexpected = kernel();
     const session = main.getSession();
     const listVariables = main
@@ -190,27 +191,27 @@ describe("variable service edge lifetime", () => {
     publications.registrations.dispose();
     await settle();
 
-    expect(observed.kernel).toBe(retiredKernel);
-    expect(observed.store).toBeNull();
-    expect(observed.commandAvailable).toBe(false);
-    expect(observed.cached).toBe("provider-unavailable");
-    expect(retired.getRunningKernels).not.toHaveBeenCalled();
-    expect(previous.getRunningKernels).not.toHaveBeenCalled();
-    expect(retiredKernel.requests).toEqual([]);
-    expect(retiredStore.destroyed).toBe(true);
-    expect(session.kernel).toBe(previousKernel);
+    assert.equal(observed.kernel, retiredKernel);
+    assert.equal(observed.store, null);
+    assert.equal(observed.commandAvailable, false);
+    assert.equal(observed.cached, "provider-unavailable");
+    assert.equal(retired.getRunningKernels.mock.callCount(), 0);
+    assert.equal(previous.getRunningKernels.mock.callCount(), 0);
+    assert.deepEqual(retiredKernel.requests, []);
+    assert.equal(retiredStore.destroyed, true);
+    assert.equal(session.kernel, previousKernel);
   });
 
   it("safely disposes a provider edge after the package session has gone", async () => {
     const edge = main.consumeJupyterKernel(provider());
     await lumine.packages.deactivatePackage("jupyter-variables");
 
-    expect(() => edge.dispose()).not.toThrow();
+    assert.doesNotThrow(() => edge.dispose());
   });
 
   for (const withFallback of [true, false]) {
     const expected = withFallback ? "live:42" : "42";
-    it(`shows ${expected} in the table during earlier output-provider cleanup`, async () => {
+    it(`shows ${expected} in the table during earlier output-provider cleanup`, async (t) => {
       lumine.config.set("jupyter-variables.autoRefresh", false);
       const source = kernel();
       provide("jupyter.kernel", provider(source));
@@ -224,9 +225,7 @@ describe("variable service edge lifetime", () => {
       const hub = lumine.packages.serviceHub;
       const text = () => pane.element.querySelector(".variable-value")?.textContent;
       const retiring = {
-        ansiNodes: jasmine
-          .createSpy("retired renderer")
-          .and.callFake((value) => `retiring:${value}`),
+        ansiNodes: t.mock.fn((value) => `retiring:${value}`),
       };
       let duringCleanup;
       leases.add(
@@ -245,20 +244,20 @@ describe("variable service edge lifetime", () => {
       pane.session.storeFor().fetchVariables();
       finish(source.requests.at(-1), "answer");
       await window.conditionPromise(() => text() === "retiring:42");
-      retiring.ansiNodes.calls.reset();
+      retiring.ansiNodes.mock.resetCalls();
       const announced = [];
       leases.add(outputRenderer.onDidChange(() => announced.push(outputRenderer.get())));
 
       publications.registrations.dispose();
       await window.conditionPromise(() => text() === expected);
 
-      expect(duringCleanup).toBe(expected);
-      expect(retiring.ansiNodes).not.toHaveBeenCalled();
-      expect(announced).toEqual([fallback]);
+      assert.equal(duringCleanup, expected);
+      assert.equal(retiring.ansiNodes.mock.callCount(), 0);
+      assert.deepEqual(announced, [fallback]);
     });
   }
 
-  it("falls back to live output and navigation services with exact same-object retirement", () => {
+  it("falls back to live output and navigation services with exact same-object retirement", (t) => {
     const previousOutput = {};
     const currentOutput = {};
     const outputs = [];
@@ -267,14 +266,14 @@ describe("variable service edge lifetime", () => {
     const fallbackOutput = provide("jupyter.output", previousOutput);
     const latestOutput = provide("jupyter.output", currentOutput);
     obsoleteOutput.dispose();
-    expect(outputRenderer.get()).toBe(currentOutput);
+    assert.equal(outputRenderer.get(), currentOutput);
     latestOutput.dispose();
-    expect(outputRenderer.get()).toBe(previousOutput);
+    assert.equal(outputRenderer.get(), previousOutput);
     fallbackOutput.dispose();
-    expect(outputs).toEqual([previousOutput, currentOutput, previousOutput, null]);
+    assert.deepEqual(outputs, [previousOutput, currentOutput, previousOutput, null]);
 
-    const previousExplorer = { explore: jasmine.createSpy("previous navigation") };
-    const currentExplorer = { explore: jasmine.createSpy("current navigation") };
+    const previousExplorer = { explore: t.mock.fn() };
+    const currentExplorer = { explore: t.mock.fn() };
     const obsoleteExplorer = provide("jupyter.explorer", previousExplorer);
     const fallbackExplorer = provide("jupyter.explorer", previousExplorer);
     const latestExplorer = provide("jupyter.explorer", currentExplorer);
@@ -282,15 +281,21 @@ describe("variable service edge lifetime", () => {
     const session = main.getSession();
     obsoleteExplorer.dispose();
     session.explore(activeKernel, "answer");
-    expect(currentExplorer.explore).toHaveBeenCalledOnceWith(activeKernel, "answer");
-    expect(previousExplorer.explore).not.toHaveBeenCalled();
+    assert.deepEqual(
+      currentExplorer.explore.mock.calls.map((call) => call.arguments),
+      [[activeKernel, "answer"]],
+    );
+    assert.equal(previousExplorer.explore.mock.callCount(), 0);
     latestExplorer.dispose();
     session.explore(activeKernel, "answer");
-    expect(previousExplorer.explore).toHaveBeenCalledOnceWith(activeKernel, "answer");
+    assert.deepEqual(
+      previousExplorer.explore.mock.calls.map((call) => call.arguments),
+      [[activeKernel, "answer"]],
+    );
     fallbackExplorer.dispose();
-    expect(session.explorer).toBeNull();
+    assert.equal(session.explorer, null);
     session.explore(activeKernel, "unavailable");
-    expect(previousExplorer.explore).toHaveBeenCalledTimes(1);
-    expect(currentExplorer.explore).toHaveBeenCalledTimes(1);
+    assert.equal(previousExplorer.explore.mock.callCount(), 1);
+    assert.equal(currentExplorer.explore.mock.callCount(), 1);
   });
 });

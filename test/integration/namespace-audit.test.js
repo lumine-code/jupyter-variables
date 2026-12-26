@@ -1,14 +1,16 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 
 describe("Variables generated Python namespace", () => {
-  it("keeps an existing user helper and all namespace keys while reporting ordinary values", async () => {
+  it("keeps an existing user helper and all namespace keys while reporting ordinary values", async (t) => {
     for (const method of ["openPath", "openExternal", "openApplication", "showItemInFolder"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     const python =
       process.env.LUMINE_TEST_PYTHON || (process.platform === "win32" ? null : "python3");
-    if (!python) return pending("Set LUMINE_TEST_PYTHON to an owned Python executable on Windows.");
+    if (!python) return t.skip("Set LUMINE_TEST_PYTHON to an owned Python executable on Windows.");
     const pack = await lumine.packages.activatePackage("jupyter-variables");
     const { VARIABLES_CODE } = require(path.join(pack.path, "lib/variables-store"));
     const script = `import base64, builtins, contextlib, io, json, sys
@@ -35,9 +37,9 @@ print('completed owned namespace control')
         windowsHide: true,
       },
     );
-    expect(result.error).withContext(result.error?.message).toBeUndefined();
-    expect(result.status).withContext(result.stderr).toBe(0);
-    expect(result.stdout).toContain("completed owned namespace control");
+    assert.equal(result.error, undefined, result.error?.message);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes("completed owned namespace control"));
     await lumine.packages.deactivatePackage("jupyter-variables");
   });
 });

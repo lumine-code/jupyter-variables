@@ -1,4 +1,6 @@
-const { recordRequest, settle } = require("./request-fixture");
+const { mock, describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { recordRequest, settle } = require("../helpers/request-fixture");
 const path = require("path");
 const { Disposable } = require("lumine");
 function kernel(id) {
@@ -10,8 +12,8 @@ function kernel(id) {
     executionState: "idle",
     executionCount: 3,
     lastExecutionTime: "2026-10-02T10:00:00.000Z",
-    request: jasmine.createSpy("request"),
-    onDidBecomeIdle: jasmine.createSpy("idle subscription").and.callFake(() => new Disposable()),
+    request: mock.fn(),
+    onDidBecomeIdle: mock.fn(() => new Disposable()),
     generation: 0,
     onDidChangeGeneration: () => ({
       dispose() {},
@@ -43,8 +45,8 @@ describe("cached variable MCP tools", () => {
   let tools;
   let maxBytes;
   beforeEach(() => {
-    const VariablesSession = require("../lib/variables-session");
-    const { createTools, MAX_RESPONSE_BYTES } = require("../lib/mcp-tools");
+    const VariablesSession = require("../../lib/variables-session");
+    const { createTools, MAX_RESPONSE_BYTES } = require("../../lib/mcp-tools");
     session = new VariablesSession();
     kernels = [kernel("first"), kernel("second")];
     session.setProvider(provider(kernels));
@@ -53,21 +55,23 @@ describe("cached variable MCP tools", () => {
   });
   afterEach(() => session.destroy());
   it("requires an explicit kernel and never creates or refreshes an inactive store", async () => {
-    expect(() => tools.ListJupyterVariables.execute({})).toThrowError(/kernelId/);
-    expect(
+    assert.throws(() => tools.ListJupyterVariables.execute({}), /kernelId/);
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "second",
       }).status,
-    ).toBe("cache-unavailable");
-    expect(
+      "cache-unavailable",
+    );
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "missing",
       }).status,
-    ).toBe("kernel-not-found");
-    expect(session.stores.size).toBe(0);
-    expect(kernels[1].request).not.toHaveBeenCalled();
-    expect(kernels[1].onDidBecomeIdle).not.toHaveBeenCalled();
-    expect(tools.ListJupyterVariables.annotations.readOnlyHint).toBe(true);
+      "kernel-not-found",
+    );
+    assert.equal(session.stores.size, 0);
+    assert.ok(!(kernels[1].request.mock.callCount() > 0));
+    assert.ok(!(kernels[1].onDidBecomeIdle.mock.callCount() > 0));
+    assert.equal(tools.ListJupyterVariables.annotations.readOnlyHint, true);
   });
   it("reads the requested kernel, ignores the panel filter and detaches its snapshot", async () => {
     session.storeFor(kernels[0]).setVariables([
@@ -99,41 +103,45 @@ describe("cached variable MCP tools", () => {
       kernelId: "second",
       name: "frame",
     });
-    expect(result.status).toBe("available");
-    expect(result.cachedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(result.stale).toBe(false);
-    expect(result.variable.repr.png).toBeUndefined();
+    assert.equal(result.status, "available");
+    assert.match(result.cachedAt, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(result.stale, false);
+    assert.equal(result.variable.repr.png, undefined);
     result.variable.repr.text = "changed";
     result.variable.availableRepresentations.push("bogus");
     await settle();
-    expect(store.variables[0].repr.text).toBe("(3, 2)");
-    expect(
+    assert.equal(store.variables[0].repr.text, "(3, 2)");
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "second",
       }).variables.length,
-    ).toBe(1);
-    expect(kernels[1].request).not.toHaveBeenCalled();
+      1,
+    );
+    assert.ok(!(kernels[1].request.mock.callCount() > 0));
   });
   it("distinguishes a missing cache from a successfully cached empty namespace", async () => {
     const store = session.storeFor(kernels[0]);
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).status,
-    ).toBe("cache-unavailable");
+      "cache-unavailable",
+    );
     store.setVariables([]);
     await settle();
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).status,
-    ).toBe("available");
-    expect(
+      "available",
+    );
+    assert.equal(
       tools.GetJupyterVariable.execute({
         kernelId: "first",
         name: "absent",
       }).status,
-    ).toBe("not-found");
+      "not-found",
+    );
   });
   it("reports non-Python kernels explicitly instead of claiming their empty panel cache is a namespace", async () => {
     kernels[0].language = "julia";
@@ -142,9 +150,9 @@ describe("cached variable MCP tools", () => {
     const result = tools.ListJupyterVariables.execute({
       kernelId: "first",
     });
-    expect(result.status).toBe("unsupported-kernel");
-    expect(result.reason).toContain("Python");
-    expect(kernels[0].request).not.toHaveBeenCalled();
+    assert.equal(result.status, "unsupported-kernel");
+    assert.ok(result.reason.includes("Python"));
+    assert.ok(!(kernels[0].request.mock.callCount() > 0));
   });
   it("marks known changes and failed refreshes stale and unknown baselines uncertain", async () => {
     const store = session.storeFor(kernels[0]);
@@ -159,30 +167,33 @@ describe("cached variable MCP tools", () => {
     ]);
     await settle();
     kernels[0].executionCount++;
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).stale,
-    ).toBe(true);
+      true,
+    );
     store.setVariables(store.variables);
     await settle();
     store.lastRefreshError = "kernel unavailable";
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).stale,
-    ).toBe(true);
+      true,
+    );
     store.lastRefreshError = null;
     kernels[0].executionCount = undefined;
     store.setVariables(store.variables);
     await settle();
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).stale,
-    ).toBe(null);
+      null,
+    );
   });
-  it("reports a deferred edit refresh as stale without starting it from a cache read", async () => {
+  it("reports a deferred edit refresh as stale without starting it from a cache read", async (t) => {
     session.setViewActive(true);
     await settle();
     const store = session.storeFor(kernels[0]);
@@ -197,21 +208,21 @@ describe("cached variable MCP tools", () => {
     ]);
     await settle();
     store.autoRefresh = true;
-    kernels[0].request = jasmine.createSpy("request").and.callFake((specification) => {
+    kernels[0].request = t.mock.fn((specification) => {
       const handle = recordRequest(kernels[0], specification);
       handle.finish();
       return handle;
     });
     store.editVariable("value", "4");
     await settle();
-    kernels[0].request.calls.reset();
+    kernels[0].request.mock.resetCalls();
     const result = tools.ListJupyterVariables.execute({
       kernelId: "first",
     });
-    expect(result.stale).toBe(true);
-    expect(result.refreshing).toBe(true);
-    expect(result.variables[0].repr.text).toBe("3");
-    expect(kernels[0].request).not.toHaveBeenCalled();
+    assert.equal(result.stale, true);
+    assert.equal(result.refreshing, true);
+    assert.equal(result.variables[0].repr.text, "3");
+    assert.ok(!(kernels[0].request.mock.callCount() > 0));
   });
   it("paginates and bounds encoded response bytes, including escaped and Unicode text", async () => {
     const store = session.storeFor(kernels[0]);
@@ -236,28 +247,30 @@ describe("cached variable MCP tools", () => {
       limit: 200,
       maxChars: 8000,
     });
-    expect(Buffer.byteLength(JSON.stringify(result), "utf8")).toBeLessThanOrEqual(maxBytes);
-    expect(result.responseLimited).toBe(true);
-    expect(result.nextOffset).toBe(result.variables.length);
-    expect(result.variables[0].truncated).toBe(true);
+    assert.ok(Buffer.byteLength(JSON.stringify(result), "utf8") <= maxBytes);
+    assert.equal(result.responseLimited, true);
+    assert.equal(result.nextOffset, result.variables.length);
+    assert.equal(result.variables[0].truncated, true);
     const next = tools.ListJupyterVariables.execute({
       kernelId: "first",
       offset: result.nextOffset,
       limit: 1,
     });
-    expect(next.variables[0].name).toBe(`v${result.nextOffset}`);
+    assert.equal(next.variables[0].name, `v${result.nextOffset}`);
     const single = tools.GetJupyterVariable.execute({
       kernelId: "first",
       name: "v0",
       maxChars: 8000,
     });
-    expect(Buffer.byteLength(JSON.stringify(single), "utf8")).toBeLessThanOrEqual(maxBytes);
-    expect(() =>
-      tools.ListJupyterVariables.execute({
-        kernelId: "first",
-        limit: 100000,
-      }),
-    ).toThrowError(/limit/);
+    assert.ok(Buffer.byteLength(JSON.stringify(single), "utf8") <= maxBytes);
+    assert.throws(
+      () =>
+        tools.ListJupyterVariables.execute({
+          kernelId: "first",
+          limit: 100000,
+        }),
+      /limit/,
+    );
   });
   it("drops old caches on provider replacement and ignores disposed-provider events", async () => {
     const previous = session.provider;
@@ -270,19 +283,21 @@ describe("cached variable MCP tools", () => {
     await settle();
     previous.listeners.removed[0](kernels[0]);
     await settle();
-    expect(session.kernel).toBe(kernels[0]);
-    expect(
+    assert.equal(session.kernel, kernels[0]);
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).status,
-    ).toBe("cache-unavailable");
+      "cache-unavailable",
+    );
     session.setProvider(null);
     await settle();
-    expect(
+    assert.equal(
       tools.ListJupyterVariables.execute({
         kernelId: "first",
       }).status,
-    ).toBe("provider-unavailable");
+      "provider-unavailable",
+    );
   });
 });
 describe("variable MCP service registration", () => {
@@ -316,38 +331,41 @@ describe("variable MCP service registration", () => {
       "1.0.0",
       provider([source]),
     );
-    pkg = lumine.packages.loadPackage(path.resolve(__dirname, ".."));
+    pkg = lumine.packages.loadPackage(path.resolve(__dirname, "../../spec", ".."));
     await lumine.packages.activatePackage(pkg.name);
     await Promise.resolve();
     const main = pkg.mainModule;
     const tool = registered.get("ListJupyterVariables");
-    expect(tool).toBeDefined();
-    expect(
+    assert.notEqual(tool, undefined);
+    assert.equal(
       tool.execute({
         kernelId: source.id,
       }).status,
-    ).toBe("cache-unavailable");
-    expect(main.getSession().stores.size).toBe(0);
-    expect(source.request).not.toHaveBeenCalled();
+      "cache-unavailable",
+    );
+    assert.equal(main.getSession().stores.size, 0);
+    assert.equal(source.request.mock.callCount(), 0);
     kernelService.dispose();
     await settle();
-    expect(
+    assert.equal(
       tool.execute({
         kernelId: source.id,
       }).status,
-    ).toBe("provider-unavailable");
+      "provider-unavailable",
+    );
     await lumine.packages.deactivatePackage(pkg.name);
-    expect(registered.size).toBe(0);
-    expect(
+    assert.equal(registered.size, 0);
+    assert.equal(
       tool.execute({
         kernelId: source.id,
       }).status,
-    ).toBe("provider-unavailable");
+      "provider-unavailable",
+    );
     await lumine.packages.activatePackage(pkg.name);
-    expect(registered.size).toBe(2);
+    assert.equal(registered.size, 2);
   });
   it("does not let an older edge for the same provider object clear a new connection", async () => {
-    const main = require("../lib/main");
+    const main = require("../../lib/main");
     main.initialize();
     await settle();
     const source = provider([kernel("same")]);
@@ -355,10 +373,10 @@ describe("variable MCP service registration", () => {
     const current = main.consumeJupyterKernel(source);
     old.dispose();
     await settle();
-    expect(main.getSession().provider).toBe(source);
+    assert.equal(main.getSession().provider, source);
     current.dispose();
     await settle();
-    expect(main.getSession().provider).toBe(null);
+    assert.equal(main.getSession().provider, null);
     main.deactivate();
     await settle();
   });

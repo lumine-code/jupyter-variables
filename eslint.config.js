@@ -119,11 +119,6 @@ module.exports = [
     files: ["eslint.config.js", "prettier.config.js"],
     languageOptions: { sourceType: "commonjs" },
   },
-  {
-    // Specs run in the Lumine jasmine runner.
-    files: ["spec/**", "**/*-spec.js"],
-    languageOptions: { globals: { ...globals.jasmine } },
-  },
   // Must be last: turns off lint rules that would conflict with Prettier.
   prettier,
 ];

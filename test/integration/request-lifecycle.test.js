@@ -1,6 +1,8 @@
-const { recordRequest, settle } = require("./request-fixture");
-const { VariablesStore } = require("../lib/variables-store");
-const VariablesSession = require("../lib/variables-session");
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { recordRequest, settle } = require("../helpers/request-fixture");
+const { VariablesStore } = require("../../lib/variables-store");
+const VariablesSession = require("../../lib/variables-session");
 function kernel() {
   const requests = [];
   const idle = new Set();
@@ -53,8 +55,8 @@ describe("variable request lifetime", () => {
     await settle();
     finish(source.requests[0]);
     await settle();
-    expect(store.variables).toEqual([]);
-    expect(store._fetching).toBe(false);
+    assert.deepEqual(store.variables, []);
+    assert.equal(store._fetching, false);
   });
   it("does not let a failed request's late idle release the next request's latch", async () => {
     const source = kernel();
@@ -75,28 +77,30 @@ describe("variable request lifetime", () => {
     await settle();
     store.fetchVariables();
     await settle();
-    expect(source.requests.length).toBe(2);
+    assert.equal(source.requests.length, 2);
     finish(source.requests[1], "fresh");
     await settle();
-    expect(store.variables[0].name).toBe("fresh");
+    assert.equal(store.variables[0].name, "fresh");
     store.destroy();
     await settle();
   });
-  it("contains synchronous send failures and allows a later refresh", async () => {
+  it("contains synchronous send failures and allows a later refresh", async (t) => {
     const source = kernel();
     const store = new VariablesStore(source);
-    spyOn(console, "error");
+    t.mock.method(console, "error", () => {});
     await settle();
-    spyOn(source, "request").and.throwError("connection unavailable");
-    await settle();
-    store.fetchVariables();
-    await settle();
-    expect(store._fetching).toBe(false);
-    source.request.and.callThrough();
+    t.mock.method(source, "request", () => {
+      throw new Error("connection unavailable");
+    });
     await settle();
     store.fetchVariables();
     await settle();
-    expect(source.requests.length).toBe(1);
+    assert.equal(store._fetching, false);
+    source.request.mock.restore();
+    await settle();
+    store.fetchVariables();
+    await settle();
+    assert.equal(source.requests.length, 1);
     store.destroy();
     await settle();
   });
@@ -125,7 +129,7 @@ describe("variable request lifetime", () => {
       execution_state: "idle",
     });
     await settle();
-    expect(store.filteredVariables[0].name).toBe("previous");
+    assert.equal(store.filteredVariables[0].name, "previous");
     store.destroy();
     await settle();
   });
@@ -141,7 +145,7 @@ describe("variable request lifetime", () => {
         execution_state: "busy",
       });
       await settle();
-      expect(source.requests.length).toBe(1);
+      assert.equal(source.requests.length, 1);
       const idle = {
         output_type: "status",
         execution_state: "idle",
@@ -152,11 +156,11 @@ describe("variable request lifetime", () => {
       };
       edit.receive(idleFirst ? idle : reply);
       await settle();
-      expect(source.requests.length).toBe(1);
+      assert.equal(source.requests.length, 1);
       edit.receive(idleFirst ? reply : idle);
       await settle();
-      expect(source.requests.length).toBe(2);
-      expect(source.requests[1].watch).toBe(true);
+      assert.equal(source.requests.length, 2);
+      assert.equal(source.requests[1].watch, true);
       store.destroy();
       await settle();
     }
@@ -166,7 +170,7 @@ describe("variable request lifetime", () => {
     const store = new VariablesStore(source);
     store.editVariable("name-with-dashes", "42");
     await settle();
-    expect(source.requests[0].code).toBe('globals()["name-with-dashes"] = 42');
+    assert.equal(source.requests[0].code, 'globals()["name-with-dashes"] = 42');
     store.destroy();
     await settle();
   });
@@ -187,7 +191,7 @@ describe("visible namespace refresh ownership", () => {
     await settle();
     finish(previous.requests[0]);
     await settle();
-    expect(previous.idle.size).toBe(1);
+    assert.equal(previous.idle.size, 1);
     session.setKernel(current);
     await settle();
     const currentStore = session.storeFor();
@@ -195,13 +199,13 @@ describe("visible namespace refresh ownership", () => {
     await settle();
     finish(current.requests[0]);
     await settle();
-    expect(previous.idle.size).toBe(0);
-    expect(current.idle.size).toBe(1);
+    assert.equal(previous.idle.size, 0);
+    assert.equal(current.idle.size, 1);
     session.setKernel(previous);
     await settle();
-    expect(previous.idle.size).toBe(1);
-    expect(current.idle.size).toBe(0);
-    expect(previous.requests.length).toBe(2);
+    assert.equal(previous.idle.size, 1);
+    assert.equal(current.idle.size, 0);
+    assert.equal(previous.requests.length, 2);
   });
   it("releases stores owned by a removed kernel provider", async () => {
     const source = kernel();
@@ -225,11 +229,11 @@ describe("visible namespace refresh ownership", () => {
     await settle();
     finish(source.requests[0]);
     await settle();
-    expect(session.stores.size).toBe(0);
-    expect(source.idle.size).toBe(0);
-    expect(store.destroyed).toBe(true);
+    assert.equal(session.stores.size, 0);
+    assert.equal(source.idle.size, 0);
+    assert.equal(store.destroyed, true);
   });
-  it("rebinds a replaced namespace store even when the provider returns the same kernel", async () => {
+  it("rebinds a replaced namespace store even when the provider returns the same kernel", async (t) => {
     const source = kernel();
     const provider = () => ({
       getActiveKernel: () => source,
@@ -243,13 +247,13 @@ describe("visible namespace refresh ownership", () => {
     session.setProvider(provider());
     await settle();
     const previous = session.storeFor();
-    const updated = jasmine.createSpy("kernel context updated");
+    const updated = t.mock.fn();
     session.onDidChangeCurrentKernel(updated);
     await settle();
     session.setProvider(provider());
     await settle();
-    expect(updated).toHaveBeenCalledTimes(1);
-    expect(session.storeFor()).not.toBe(previous);
-    expect(previous.destroyed).toBe(true);
+    assert.equal(updated.mock.callCount(), 1);
+    assert.notEqual(session.storeFor(), previous);
+    assert.equal(previous.destroyed, true);
   });
 });

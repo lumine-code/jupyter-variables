@@ -1,6 +1,8 @@
-const { recordRequest, settle } = require("./request-fixture");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { recordRequest, settle } = require("../helpers/request-fixture");
 const path = require("path");
-const manifest = require("../package.json");
+const manifest = require("../../package.json");
 let main;
 let VariablesSession;
 let VariablesPane;
@@ -44,9 +46,9 @@ function fakeProvider(kernel) {
 describe("restoring the Variables pane", () => {
   let loadedPackage = null;
   beforeEach(() => {
-    main = require("../lib/main");
-    VariablesSession = require("../lib/variables-session");
-    VariablesPane = require("../lib/variables-pane");
+    main = require("../../lib/main");
+    VariablesSession = require("../../lib/variables-session");
+    VariablesPane = require("../../lib/variables-pane");
   });
   afterEach(async () => {
     if (loadedPackage && lumine.packages.isPackageActive(loadedPackage.name)) {
@@ -59,20 +61,23 @@ describe("restoring the Variables pane", () => {
     }
     loadedPackage = null;
   });
-  it("adopts the session's restored item once without scanning unrelated tabs", () => {
+  it("adopts the session's restored item once without scanning unrelated tabs", (t) => {
     main.initialize();
     const workspace = lumine.workspace;
     const item = new VariablesPane(main.getSession());
     workspace.getRightDock().getActivePane().addItem(item);
-    const scan = spyOn(workspace, "getPaneItems").and.callThrough();
-    const lookup = spyOn(workspace, "getPaneItemsForURI").and.callThrough();
-    expect(main.deserializeVariablesPane()).toBe(item);
-    expect(main.deserializeVariablesPane()).toBe(item);
-    expect(lookup).toHaveBeenCalledOnceWith(main.VARIABLES_URI);
-    expect(scan).not.toHaveBeenCalled();
+    const scan = t.mock.method(workspace, "getPaneItems");
+    const lookup = t.mock.method(workspace, "getPaneItemsForURI");
+    assert.equal(main.deserializeVariablesPane(), item);
+    assert.equal(main.deserializeVariablesPane(), item);
+    assert.deepEqual(
+      lookup.mock.calls.map((call) => call.arguments),
+      [[main.VARIABLES_URI]],
+    );
+    assert.equal(scan.mock.callCount(), 0);
     main.deactivate();
-    expect(item.isDestroyed()).toBeTrue();
-    expect(workspace.paneForItem(item)).toBeUndefined();
+    assert.equal(item.isDestroyed(), true);
+    assert.equal(workspace.paneForItem(item), undefined);
   });
 
   it("does not adopt or destroy a different session's item with the same URI", () => {
@@ -81,10 +86,10 @@ describe("restoring the Variables pane", () => {
     try {
       lumine.workspace.getLeftDock().getActivePane().addItem(item);
       const current = main.deserializeVariablesPane();
-      expect(current).not.toBe(item);
+      assert.notEqual(current, item);
       main.deactivate();
-      expect(current.isDestroyed()).toBeTrue();
-      expect(item.isDestroyed()).toBeFalse();
+      assert.equal(current.isDestroyed(), true);
+      assert.equal(item.isDestroyed(), false);
     } finally {
       item.destroy();
       other.destroy();
@@ -104,44 +109,44 @@ describe("restoring the Variables pane", () => {
     });
     main.deactivate();
     previous.dispose();
-    expect(require("../lib/output-renderer").get()).toBe(service);
-    expect(item.session.destroyed).toBeTrue();
-    expect(main.getSession()).toBe(replacement.session);
-    expect(replacement.session).not.toBe(item.session);
-    expect(main.deserializeVariablesPane()).toBe(replacement);
-    expect(replacement.isDestroyed()).toBeFalse();
+    assert.equal(require("../../lib/output-renderer").get(), service);
+    assert.equal(item.session.destroyed, true);
+    assert.equal(main.getSession(), replacement.session);
+    assert.notEqual(replacement.session, item.session);
+    assert.equal(main.deserializeVariablesPane(), replacement);
+    assert.equal(replacement.isDestroyed(), false);
   });
 
-  it("releases the tab and session even when the component fails during cleanup", () => {
+  it("releases the tab and session even when the component fails during cleanup", (t) => {
     main.activate();
     const item = main.deserializeVariablesPane();
     lumine.workspace.getRightDock().getActivePane().addItem(item);
     const destroy = item.component.destroy.bind(item.component);
-    spyOn(item.component, "destroy").and.callFake(() => {
+    t.mock.method(item.component, "destroy", () => {
       destroy();
       throw new Error("component cleanup failed");
     });
-    expect(() => main.deactivate()).toThrowError("component cleanup failed");
-    expect(item.session.destroyed).toBeTrue();
-    expect(item.emitter.disposed).toBeTrue();
-    expect(lumine.workspace.paneForItem(item)).toBeUndefined();
+    assert.throws(() => main.deactivate(), { message: "component cleanup failed" });
+    assert.equal(item.session.destroyed, true);
+    assert.equal(item.emitter.disposed, true);
+    assert.equal(lumine.workspace.paneForItem(item), undefined);
   });
 
   it("declares the deserializer method named by its serialized state", async () => {
-    expect(manifest.deserializers[DESERIALIZER]).toBe("deserializeVariablesPane");
-    expect(typeof main.deserializeVariablesPane).toBe("function");
+    assert.equal(manifest.deserializers[DESERIALIZER], "deserializeVariablesPane");
+    assert.equal(typeof main.deserializeVariablesPane, "function");
   });
   it("serializes only the pane's identity", async () => {
     main.initialize();
     await settle();
     const item = main.deserializeVariablesPane();
-    expect(item.serialize()).toEqual({
+    assert.deepEqual(item.serialize(), {
       deserializer: DESERIALIZER,
     });
-    expect(item.getDefaultLocation()).toBe("right");
-    expect(item.getAllowedLocations()).toEqual(["right", "left"]);
+    assert.equal(item.getDefaultLocation(), "right");
+    assert.deepEqual(item.getAllowedLocations(), ["right", "left"]);
   });
-  it("round-trips through the manifest-registered proxy before activation", async () => {
+  it("round-trips through the manifest-registered proxy before activation", async (t) => {
     const sourceSession = new VariablesSession();
     const source = new VariablesPane(sourceSession);
     const state = source.serialize();
@@ -149,16 +154,16 @@ describe("restoring the Variables pane", () => {
     await settle();
     sourceSession.destroy();
     await settle();
-    spyOn(lumine.packages, "hasActivatedInitialPackages").and.returnValue(false);
+    t.mock.method(lumine.packages, "hasActivatedInitialPackages", () => false);
     await settle();
-    loadedPackage = lumine.packages.loadPackage(path.resolve(__dirname, ".."));
+    loadedPackage = lumine.packages.loadPackage(path.resolve(__dirname, "../../spec", ".."));
     const restored = lumine.deserializers.deserialize(state);
     main = loadedPackage.mainModule;
-    expect(restored).toBeTruthy();
-    expect(restored.serialize()).toEqual(state);
-    expect(restored.session).toBe(main.getSession());
-    expect(loadedPackage.mainInitialized).toBe(true);
-    expect(loadedPackage.mainActivated).toBe(false);
+    assert.ok(restored);
+    assert.deepEqual(restored.serialize(), state);
+    assert.equal(restored.session, main.getSession());
+    assert.equal(loadedPackage.mainInitialized, true);
+    assert.equal(loadedPackage.mainActivated, false);
   });
   it("keeps the restored pane and its session when activation follows", async () => {
     main.initialize();
@@ -167,9 +172,9 @@ describe("restoring the Variables pane", () => {
     const initializedSession = main.getSession();
     main.activate();
     await settle();
-    expect(main.getSession()).toBe(initializedSession);
-    expect(restored.session).toBe(initializedSession);
-    expect(main.deserializeVariablesPane()).toBe(restored);
+    assert.equal(main.getSession(), initializedSession);
+    assert.equal(restored.session, initializedSession);
+    assert.equal(main.deserializeVariablesPane(), restored);
   });
   it("wires a late kernel provider into the restored session and removes the tab on loss", async () => {
     main.initialize();
@@ -178,23 +183,24 @@ describe("restoring the Variables pane", () => {
     const initializedSession = main.getSession();
     main.activate();
     await settle();
-    expect(
+    assert.equal(
       await lumine.workspace.open(main.VARIABLES_URI, {
         searchAllPanes: true,
       }),
-    ).toBe(restored);
+      restored,
+    );
     const kernel = fakeKernel();
     const provider = fakeProvider(kernel);
     const service = main.consumeJupyterKernel(provider);
-    expect(main.getSession()).toBe(initializedSession);
-    expect(restored.session).toBe(initializedSession);
-    expect(initializedSession.provider).toBe(provider);
-    expect(initializedSession.kernel).toBe(kernel);
+    assert.equal(main.getSession(), initializedSession);
+    assert.equal(restored.session, initializedSession);
+    assert.equal(initializedSession.provider, provider);
+    assert.equal(initializedSession.kernel, kernel);
     service.dispose();
     await settle();
-    expect(provider.disposedSubscriptions).toBe(2);
-    expect(restored.destroyed).not.toBe(true);
-    expect(lumine.workspace.getPaneItems()).toContain(restored);
+    assert.equal(provider.disposedSubscriptions, 2);
+    assert.notEqual(restored.destroyed, true);
+    assert.ok(lumine.workspace.getPaneItems().includes(restored));
   });
   it("creates a new singleton after the restored pane is closed", async () => {
     main.initialize();
@@ -202,22 +208,22 @@ describe("restoring the Variables pane", () => {
     const first = main.deserializeVariablesPane();
     first.destroy();
     await settle();
-    expect(main.deserializeVariablesPane()).not.toBe(first);
+    assert.notEqual(main.deserializeVariablesPane(), first);
   });
-  it("destroys the restored component and session once on deactivation", async () => {
+  it("destroys the restored component and session once on deactivation", async (t) => {
     main.initialize();
     await settle();
     const item = main.deserializeVariablesPane();
     const session = main.getSession();
-    spyOn(item.component, "destroy").and.callThrough();
+    t.mock.method(item.component, "destroy");
     await settle();
-    spyOn(session, "destroy").and.callThrough();
+    t.mock.method(session, "destroy");
     await settle();
     main.activate();
     await settle();
     main.deactivate();
     await settle();
-    expect(item.component.destroy).toHaveBeenCalledTimes(1);
-    expect(session.destroy).toHaveBeenCalledTimes(1);
+    assert.equal(item.component.destroy.mock.callCount(), 1);
+    assert.equal(session.destroy.mock.callCount(), 1);
   });
 });

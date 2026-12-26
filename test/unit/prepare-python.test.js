@@ -15,7 +15,7 @@ const {
   downloadArchive,
   removeOwnedStaging,
   preparePython,
-} = require("./prepare-python");
+} = require("../../script/prepare-python");
 
 function fixture(t) {
   const tempRoot = fs.realpathSync(os.tmpdir());
@@ -430,11 +430,15 @@ for (const variable of ["HTTPS_PROXY", "https_proxy"]) {
 }
 
 test("a proxy-deferred CLI result is honest about not preparing the cache", () => {
-  const result = spawnSync(process.execPath, [path.join(__dirname, "prepare-python.js")], {
-    env: { ...process.env, GITHUB_ACTIONS: "true", HTTPS_PROXY: "http://proxy.example:8080" },
-    encoding: "utf8",
-    windowsHide: true,
-  });
+  const result = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "../../script/prepare-python.js")],
+    {
+      env: { ...process.env, GITHUB_ACTIONS: "true", HTTPS_PROXY: "http://proxy.example:8080" },
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
   assert.equal(result.status, 0);
   assert.match(result.stdout, /left to setup-python because an explicit HTTPS proxy/);
   assert.doesNotMatch(result.stdout, /cache (prepared|already ready)/);

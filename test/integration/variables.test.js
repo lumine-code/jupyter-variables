@@ -1,9 +1,11 @@
-const { recordRequest, settle } = require("./request-fixture");
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { recordRequest, settle } = require("../helpers/request-fixture");
 const etch = require("@lumine-code/etch");
-const Variables = require("../lib/variables");
-const VariablesSession = require("../lib/variables-session");
-const { VariablesStore, VARIABLES_CODE, previewCode } = require("../lib/variables-store");
-const VariablesPane = require("../lib/variables-pane");
+const Variables = require("../../lib/variables");
+const VariablesSession = require("../../lib/variables-session");
+const { VariablesStore, VARIABLES_CODE, previewCode } = require("../../lib/variables-store");
+const VariablesPane = require("../../lib/variables-pane");
 
 // This panel used to read a store hung off jupyter-repl's internal Kernel
 // objects. It only ever sees a wrapper now, so the fake below offers exactly
@@ -71,28 +73,30 @@ describe("variables store", () => {
     store.setVariables(variables("left", "right"));
     const left = store.previewVariable("left");
     const right = store.previewVariable("right");
-    expect(kernel.requests[0].disposed).toBeTrue();
+    assert.equal(kernel.requests[0].disposed, true);
     kernel.requests[1].finish({
       outputs: [
         { output_type: "stream", name: "stdout", text: JSON.stringify(variables("right")) },
       ],
     });
     await Promise.all([left, right]);
-    expect(store.preview).toEqual({ name: "right", loading: false, repr: { text: "1" } });
+    assert.deepEqual(store.preview, { name: "right", loading: false, repr: { text: "1" } });
     store.setVariables(variables("left", "right"));
-    expect(store.preview).toBeNull();
+    assert.equal(store.preview, null);
     store.destroy();
   });
 
-  it("filters a bounded namespace in the kernel without replacing the MCP cache", async () => {
+  it("filters a bounded namespace in the kernel without replacing the MCP cache", async (t) => {
+    const clock = t.mock.timers;
+    clock.enable({ apis: ["setTimeout"] });
     const kernel = fakeKernel();
     kernel.requests = [];
     const store = new VariablesStore(kernel);
     store.setVariables(variables("first"), true);
     store.setFilterText("later");
-    expect(kernel.requests).toEqual([]);
-    window.advanceClock(150);
-    expect(kernel.requests[0].specification.priority).toBe("background");
+    assert.deepEqual(kernel.requests, []);
+    clock.tick(150);
+    assert.equal(kernel.requests[0].specification.priority, "background");
     kernel.requests[0].finish({
       outputs: [
         {
@@ -103,8 +107,8 @@ describe("variables store", () => {
       ],
     });
     await settle();
-    expect(store.filteredVariables).toEqual(variables("later"));
-    expect(store.variables).toEqual(variables("first"));
+    assert.deepEqual(store.filteredVariables, variables("later"));
+    assert.deepEqual(store.variables, variables("first"));
     store.destroy();
   });
 
@@ -112,7 +116,7 @@ describe("variables store", () => {
     const kernel = fakeKernel();
     new VariablesStore(kernel).fetchVariables();
     await settle();
-    expect(kernel.executed).toEqual([VARIABLES_CODE]);
+    assert.deepEqual(kernel.executed, [VARIABLES_CODE]);
   });
   it("shows nothing for a kernel that is not Python", async () => {
     const kernel = fakeKernel("julia");
@@ -121,8 +125,8 @@ describe("variables store", () => {
     await settle();
     store.fetchVariables();
     await settle();
-    expect(kernel.executed).toEqual([]);
-    expect(store.variables).toEqual([]);
+    assert.deepEqual(kernel.executed, []);
+    assert.deepEqual(store.variables, []);
   });
   it("reads the names out of the kernel's stdout once the run completes", async () => {
     const kernel = fakeKernel();
@@ -136,14 +140,17 @@ describe("variables store", () => {
     });
     // Nothing is parsed until the kernel says it is done.
     await settle();
-    expect(store.variables).toEqual([]);
+    assert.deepEqual(store.variables, []);
     await settle();
     kernel.lastOnResults({
       output_type: "status",
       execution_state: "idle",
     });
     await settle();
-    expect(store.variables.map((v) => v.name)).toEqual(["df", "total"]);
+    assert.deepEqual(
+      store.variables.map((v) => v.name),
+      ["df", "total"],
+    );
   });
   it("assembles stdout that arrives in chunks", async () => {
     // ipykernel flushes big payloads as several stream messages; parsing any
@@ -170,7 +177,10 @@ describe("variables store", () => {
       execution_state: "idle",
     });
     await settle();
-    expect(store.variables.map((v) => v.name)).toEqual(["df", "total"]);
+    assert.deepEqual(
+      store.variables.map((v) => v.name),
+      ["df", "total"],
+    );
   });
   it("keeps what it had when the output does not parse", async () => {
     const kernel = fakeKernel();
@@ -190,7 +200,10 @@ describe("variables store", () => {
       execution_state: "idle",
     });
     await settle();
-    expect(store.variables.map((v) => v.name)).toEqual(["df"]);
+    assert.deepEqual(
+      store.variables.map((v) => v.name),
+      ["df"],
+    );
   });
   it("releases the latch when the kernel answers with an error", async () => {
     // What a restart or a dead process settles an outstanding fetch with;
@@ -199,7 +212,7 @@ describe("variables store", () => {
     const store = new VariablesStore(kernel);
     store.fetchVariables();
     await settle();
-    expect(kernel.executed.length).toBe(1);
+    assert.equal(kernel.executed.length, 1);
     kernel.lastOnResults({
       output_type: "error",
       ename: "ExecutionAborted",
@@ -214,7 +227,7 @@ describe("variables store", () => {
     await settle();
     store.fetchVariables();
     await settle();
-    expect(kernel.executed.length).toBe(2);
+    assert.equal(kernel.executed.length, 2);
   });
   it("filters by name", async () => {
     const store = new VariablesStore(fakeKernel());
@@ -222,16 +235,19 @@ describe("variables store", () => {
     await settle();
     store.setFilterText("tot");
     await settle();
-    expect(store.filteredVariables.map((v) => v.name)).toEqual(["total", "subtotal"]);
+    assert.deepEqual(
+      store.filteredVariables.map((v) => v.name),
+      ["total", "subtotal"],
+    );
   });
   it("re-reads on every idle only while auto-refresh is on", async () => {
     const kernel = fakeKernel();
     const store = new VariablesStore(kernel);
-    expect(kernel.idleCallbacks.length).toBe(0);
+    assert.equal(kernel.idleCallbacks.length, 0);
     store.toggleAutoRefresh();
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(1);
-    expect(kernel.executed.length).toBe(1);
+    assert.equal(kernel.idleCallbacks.length, 1);
+    assert.equal(kernel.executed.length, 1);
 
     // Complete the first fetch, as a real kernel would.
     kernel.lastOnResults({
@@ -241,10 +257,10 @@ describe("variables store", () => {
     await settle();
     kernel.idleCallbacks[0]();
     await settle();
-    expect(kernel.executed.length).toBe(2);
+    assert.equal(kernel.executed.length, 2);
     store.toggleAutoRefresh();
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(0);
+    assert.equal(kernel.idleCallbacks.length, 0);
   });
   it("coalesces idle ticks during a scan into one trailing refresh", async () => {
     // The idle signal is kernel-wide, so a chatty client can tick faster than
@@ -253,20 +269,20 @@ describe("variables store", () => {
     const store = new VariablesStore(kernel);
     store.toggleAutoRefresh();
     await settle();
-    expect(kernel.executed.length).toBe(1);
+    assert.equal(kernel.executed.length, 1);
     kernel.idleCallbacks[0]();
     await settle();
-    expect(kernel.executed.length).toBe(1);
+    assert.equal(kernel.executed.length, 1);
     kernel.lastOnResults({
       output_type: "status",
       execution_state: "idle",
     });
     await settle();
     await Promise.resolve();
-    expect(kernel.executed.length).toBe(2);
+    assert.equal(kernel.executed.length, 2);
     kernel.idleCallbacks[0]();
     await settle();
-    expect(kernel.executed.length).toBe(2);
+    assert.equal(kernel.executed.length, 2);
     store.destroy();
     await settle();
   });
@@ -274,16 +290,16 @@ describe("variables store", () => {
     const kernel = fakeKernel();
     new VariablesStore(kernel).editVariable("total", "42");
     await settle();
-    expect(kernel.executed).toEqual(['globals()["total"] = 42']);
+    assert.deepEqual(kernel.executed, ['globals()["total"] = 42']);
   });
-  it("refuses to edit through a kernel that is not Python", async () => {
+  it("refuses to edit through a kernel that is not Python", async (t) => {
     const kernel = fakeKernel("julia");
-    spyOn(lumine.notifications, "addWarning");
+    t.mock.method(lumine.notifications, "addWarning", () => {});
     await settle();
     new VariablesStore(kernel).editVariable("total", "42");
     await settle();
-    expect(kernel.executed).toEqual([]);
-    expect(lumine.notifications.addWarning).toHaveBeenCalled();
+    assert.deepEqual(kernel.executed, []);
+    assert.ok(lumine.notifications.addWarning.mock.callCount() > 0);
   });
 });
 describe("variables session", () => {
@@ -298,7 +314,7 @@ describe("variables session", () => {
     const kernel = fakeKernel();
     session.setProvider(fakeProvider(kernel));
     await settle();
-    expect(session.kernel).toBe(kernel);
+    assert.equal(session.kernel, kernel);
   });
   it("keeps one store per kernel", async () => {
     const first = fakeKernel();
@@ -306,8 +322,8 @@ describe("variables session", () => {
     session.setProvider(fakeProvider(first));
     await settle();
     const store = session.storeFor();
-    expect(session.storeFor()).toBe(store);
-    expect(session.storeFor(second)).not.toBe(store);
+    assert.equal(session.storeFor(), store);
+    assert.notEqual(session.storeFor(second), store);
   });
   it("drops the store of a kernel that goes away", async () => {
     const kernel = fakeKernel();
@@ -318,11 +334,11 @@ describe("variables session", () => {
     await settle();
     session.storeFor().toggleAutoRefresh();
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(1);
+    assert.equal(kernel.idleCallbacks.length, 1);
     provider.listeners.removed[0](kernel);
     await settle();
-    expect(session.kernel).toBe(null);
-    expect(kernel.idleCallbacks.length).toBe(0);
+    assert.equal(session.kernel, null);
+    assert.equal(kernel.idleCallbacks.length, 0);
   });
   it("lets go of a replaced provider's subscriptions", async () => {
     let disposed = 0;
@@ -339,7 +355,7 @@ describe("variables session", () => {
     await settle();
     session.setProvider(null);
     await settle();
-    expect(disposed).toBe(2);
+    assert.equal(disposed, 2);
   });
   it("pauses auto-refresh while no panel is open and resumes on reopen", async () => {
     const kernel = fakeKernel();
@@ -350,7 +366,7 @@ describe("variables session", () => {
     const store = session.storeFor();
     store.toggleAutoRefresh();
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(1);
+    assert.equal(kernel.idleCallbacks.length, 1);
     kernel.lastOnResults({
       output_type: "status",
       execution_state: "idle",
@@ -359,19 +375,19 @@ describe("variables session", () => {
     const fetches = kernel.executed.length;
     session.setViewActive(false);
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(0);
-    expect(store.autoRefresh).toBe(true);
+    assert.equal(kernel.idleCallbacks.length, 0);
+    assert.equal(store.autoRefresh, true);
     session.setViewActive(true);
     await settle();
-    expect(kernel.idleCallbacks.length).toBe(1);
+    assert.equal(kernel.idleCallbacks.length, 1);
     // One fresh fetch, so the reopened panel is current rather than stale.
-    expect(kernel.executed.length).toBe(fetches + 1);
+    assert.equal(kernel.executed.length, fetches + 1);
     await settle();
   });
   it("says nothing to explore when jupyter-explorer is not installed", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
     await settle();
-    expect(() => session.explore(session.kernel, "df")).not.toThrow();
+    assert.doesNotThrow(() => session.explore(session.kernel, "df"));
   });
   it("hands a name to jupyter-explorer when it is", async () => {
     const explored = [];
@@ -383,7 +399,7 @@ describe("variables session", () => {
     await settle();
     session.explore(session.kernel, "df");
     await settle();
-    expect(explored).toEqual(["df"]);
+    assert.deepEqual(explored, ["df"]);
   });
 });
 describe("variables panel", () => {
@@ -408,14 +424,14 @@ describe("variables panel", () => {
     session.setProvider(fakeProvider(null));
     render();
     await settle();
-    expect(component.element.textContent).toContain("No kernel running");
+    assert.ok(component.element.textContent.includes("No kernel running"));
   });
   it("says so for a kernel that is not Python", async () => {
     session.setProvider(fakeProvider(fakeKernel("julia")));
     await settle();
     render();
     await settle();
-    expect(component.element.textContent).toContain("only works with Python kernels");
+    assert.ok(component.element.textContent.includes("only works with Python kernels"));
   });
   it("lists what the kernel reported", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
@@ -429,27 +445,34 @@ describe("variables panel", () => {
     const names = [...component.element.querySelectorAll(".variable-name")].map((cell) =>
       cell.textContent.trim(),
     );
-    expect(names).toEqual(["df", "total"]);
+    assert.deepEqual(names, ["df", "total"]);
   });
   it("offers a filter field", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
     await settle();
     render();
     await settle();
-    expect(component.element.querySelector(".filter-editor lumine-text-editor")).toBeTruthy();
+    assert.ok(component.element.querySelector(".filter-editor lumine-text-editor"));
   });
-  it("publishes the loading state while the first namespace request is pending", async () => {
+  it("publishes the loading state while the first namespace request is pending", async (t) => {
     const kernel = fakeKernel();
     kernel.requests = [];
     session.setProvider(fakeProvider(kernel));
     render();
     const store = session.storeFor();
-    const update = spyOn(store.emitter, "emit").and.callThrough();
+    const update = t.mock.method(store.emitter, "emit");
 
     store.fetchVariables();
-    expect(update).toHaveBeenCalledWith("did-update");
+    assert.ok(
+      update.mock.calls.some((call) =>
+        require("node:util").isDeepStrictEqual(call.arguments, ["did-update"]),
+      ),
+    );
     flush(component);
-    expect(component.element.querySelector(".dock-loading").textContent).toBe("Loading variables…");
+    assert.equal(
+      component.element.querySelector(".dock-loading").textContent,
+      "Loading variables…",
+    );
 
     kernel.requests[0].finish({
       outputs: [
@@ -458,8 +481,8 @@ describe("variables panel", () => {
     });
     await settle();
     flush(component);
-    expect(component.element.querySelector(".dock-loading")).toBeNull();
-    expect(component.element.querySelector(".variable-name").textContent).toBe("total");
+    assert.equal(component.element.querySelector(".dock-loading"), null);
+    assert.equal(component.element.querySelector(".variable-name").textContent, "total");
   });
   it("keeps controls above distinct empty namespace and filter results", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
@@ -469,21 +492,21 @@ describe("variables panel", () => {
     store.setVariables([]);
     flush(component);
     const message = () => component.element.querySelector(".variable-wrapper .panel-empty-state");
-    expect(message().textContent).toBe("No variables to display.");
-    expect(message().contains(component.element.querySelector(".variables-controls"))).toBeFalse();
-    expect(message().contains(component.element.querySelector("thead"))).toBeFalse();
+    assert.equal(message().textContent, "No variables to display.");
+    assert.equal(message().contains(component.element.querySelector(".variables-controls")), false);
+    assert.equal(message().contains(component.element.querySelector("thead")), false);
 
     store.setVariables(variables("total"));
     store.setFilterText("missing");
     flush(component);
-    expect(message().textContent).toBe("No variables match the filter.");
+    assert.equal(message().textContent, "No variables match the filter.");
     store.setFilterText("");
     flush(component);
-    expect(message()).toBeNull();
-    expect(component.element.querySelector(".variable-name").textContent.trim()).toBe("total");
+    assert.equal(message(), null);
+    assert.equal(component.element.querySelector(".variable-name").textContent.trim(), "total");
     store.setVariables([]);
     flush(component);
-    expect(message().textContent).toBe("No variables to display.");
+    assert.equal(message().textContent, "No variables to display.");
   });
   it("assigns an edit only when the value actually changed", async () => {
     // A repr is rarely valid Python — a summary line never is — so blurring
@@ -508,13 +531,13 @@ describe("variables panel", () => {
     await settle();
     component.submitEdit();
     await settle();
-    expect(kernel.executed).toEqual([]);
+    assert.deepEqual(kernel.executed, []);
     component.startEditing(variable);
     await settle();
     component.editValue = "43";
     component.submitEdit();
     await settle();
-    expect(kernel.executed).toEqual(['globals()["total"] = 43']);
+    assert.deepEqual(kernel.executed, ['globals()["total"] = 43']);
   });
 });
 
@@ -544,8 +567,7 @@ function findPython() {
   throw new Error("Live Python integration was enabled, but Python 3 is unavailable.");
 }
 const python = findPython();
-const namespaceSuite = python ? describe : () => {};
-namespaceSuite("the namespace dump", () => {
+describe("the namespace dump", { skip: !python && "Live Python validation is disabled" }, () => {
   it("bounds the whole snapshot by row count and encoded size", () => {
     const harness = `
 import io, json, contextlib
@@ -563,11 +585,11 @@ print(json.dumps([scan("short", 0), scan("x" * 100, "é" * 200)]))
     const [rowLimited, sizeLimited] = JSON.parse(
       execFileSync(python, ["-c", harness], { windowsHide: true, encoding: "utf8", timeout: 5000 }),
     );
-    expect(rowLimited.count).toBe(1000);
-    expect(rowLimited.truncated).toBeTrue();
-    expect(sizeLimited.count).toBeLessThan(1000);
-    expect(sizeLimited.size).toBeLessThanOrEqual(256 * 1024);
-    expect(sizeLimited.truncated).toBeTrue();
+    assert.equal(rowLimited.count, 1000);
+    assert.equal(rowLimited.truncated, true);
+    assert.ok(sizeLimited.count < 1000);
+    assert.ok(sizeLimited.size <= 256 * 1024);
+    assert.equal(sizeLimited.truncated, true);
   });
 
   it("evaluates a custom rich display only for the selected preview and caps its payload", async () => {
@@ -600,11 +622,11 @@ print(json.dumps({"summary": summary, "before": calls_before_preview, "after": v
         timeout: 30000,
       }),
     );
-    expect(result.summary.variables[0].repr).toEqual({ text: "<BigHTML>" });
-    expect(result.before).toBe(0);
-    expect(result.after).toBe(1);
-    expect(result.preview.repr.html).toBeUndefined();
-    expect(result.preview.repr.text).toBe("BigHTML(summary)");
+    assert.deepEqual(result.summary.variables[0].repr, { text: "<BigHTML>" });
+    assert.equal(result.before, 0);
+    assert.equal(result.after, 1);
+    assert.equal(result.preview.repr.html, undefined);
+    assert.equal(result.preview.repr.text, "BigHTML(summary)");
   });
   it("reads a namespace without disturbing it", async () => {
     const harness = `
@@ -633,10 +655,10 @@ print(json.dumps({
 
     // `math` — a module — is skipped; the big list is summarised, not
     // materialised; and the walk's own imports never reach the namespace.
-    expect(result.names).toEqual(["big", "small"]);
+    assert.deepEqual(result.names, ["big", "small"]);
     await settle();
-    expect(result.big).toBe("list(length=5,000)");
-    expect(result.leaked).toEqual([]);
+    assert.equal(result.big, "list(length=5,000)");
+    assert.deepEqual(result.leaked, []);
   });
 });
 describe("variables pane teardown", () => {
@@ -647,15 +669,15 @@ describe("variables pane teardown", () => {
     const pane = lumine.workspace.getRightDock().getActivePane();
     pane.addItem(item);
     await settle();
-    expect(pane.getItems()).toContain(item);
+    assert.ok(pane.getItems().includes(item));
     item.destroy();
     await settle();
-    expect(pane.getItems()).not.toContain(item);
+    assert.ok(!pane.getItems().includes(item));
   });
   it("survives being destroyed twice", async () => {
     const item = new VariablesPane(new VariablesSession());
     item.destroy();
     await settle();
-    expect(() => item.destroy()).not.toThrow();
+    assert.doesNotThrow(() => item.destroy());
   });
 });

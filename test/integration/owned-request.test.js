@@ -1,5 +1,7 @@
-const { VariablesStore } = require("../lib/variables-store");
-const { recordRequest, generationKernel, settle } = require("./request-fixture");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { VariablesStore } = require("../../lib/variables-store");
+const { recordRequest, generationKernel, settle } = require("../helpers/request-fixture");
 
 function kernel() {
   return generationKernel({
@@ -19,8 +21,8 @@ describe("owned namespace requests", () => {
     const request = source.requests[0];
     store.setActive(false);
     await settle();
-    expect(request.disposed).toBe(true);
-    expect(store.refreshing).toBe(false);
+    assert.equal(request.disposed, true);
+    assert.equal(store.refreshing, false);
     store.destroy();
   });
   it("keeps the last namespace on a timed out refresh", async () => {
@@ -30,9 +32,9 @@ describe("owned namespace requests", () => {
     store.fetchVariables();
     source.requests[0].finish({ status: "timeout" });
     await settle();
-    expect(store.variables[0].name).toBe("cached");
-    expect(store.lastRefreshError).toContain("timeout");
-    expect(store.refreshing).toBe(false);
+    assert.equal(store.variables[0].name, "cached");
+    assert.ok(store.lastRefreshError.includes("timeout"));
+    assert.equal(store.refreshing, false);
     store.destroy();
   });
   it("retires both read and edit observations when the session generation changes", async () => {
@@ -42,10 +44,13 @@ describe("owned namespace requests", () => {
     store.editVariable("value", "42");
     source.advanceGeneration();
     await settle();
-    expect(source.requests.every((request) => request.disposed)).toBe(true);
-    expect(store.cachedAt).toBeNull();
-    expect(store.variables).toEqual([]);
-    expect(store.refreshing).toBe(false);
+    assert.equal(
+      source.requests.every((request) => request.disposed),
+      true,
+    );
+    assert.equal(store.cachedAt, null);
+    assert.deepEqual(store.variables, []);
+    assert.equal(store.refreshing, false);
     store.destroy();
   });
 });
