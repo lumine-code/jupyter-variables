@@ -154,6 +154,7 @@ class FilterEditor {
 class Variables {
   constructor({ store }) {
     this.store = store;
+    this.visible = true;
     this.destroyed = false;
     // The name being edited, if any: only one cell is editable at a time.
     this.editingName = null;
@@ -166,7 +167,7 @@ class Variables {
       this.store.onDidChangeCurrentKernel(() => this.watchCurrentKernel()),
       // jupyter-repl can activate after this panel is on screen and deactivate
       // under it; the values re-render richer or plainer on both edges.
-      outputRenderer.onDidChange(() => etch.update(this)),
+      outputRenderer.onDidChange(() => this.update()),
     );
 
     this.watchCurrentKernel();
@@ -181,10 +182,63 @@ class Variables {
     this.variablesSubscription?.dispose();
     const variableStore = this.variableStore;
     this.variablesSubscription = variableStore
-      ? variableStore.onDidUpdate(() => etch.update(this))
+      ? variableStore.onDidUpdate((change) => {
+          // A refresh of a populated table needs no second render of up
+          // to 1000 rows. The new snapshot unlocks it after the DOM patch.
+          if (change?.refreshStarted && this.visible) this.syncRefresh(variableStore);
+          else this.update();
+        })
       : null;
     this.editingName = null;
-    etch.update(this);
+    this.editingStore = null;
+    this.update();
+  }
+
+  setVisible(visible) {
+    if (this.destroyed || visible === this.visible) return;
+    this.visible = visible;
+    if (!visible) {
+      // Hiding cancels pending requests, including first-load placeholders.
+      if (this.element.getAttribute("aria-busy") === "true") this.needsRender = true;
+      return;
+    }
+    if (this.needsRender) {
+      this.needsRender = false;
+      etch.updateSync(this);
+    } else this.writeAfterUpdate();
+  }
+
+  writeAfterUpdate() {
+    if (this.destroyed) return;
+    if (this.refs.table) this.syncRefresh(this.variableStore);
+    else this.element.removeAttribute("aria-busy");
+  }
+
+  syncRefresh(store) {
+    if (!store || this.destroyed) return;
+    const pending = store.refreshing || store.filtering;
+    this.element.setAttribute("aria-busy", String(pending));
+    if (this.refs.table) {
+      // Avoid blurring a live input and submitting its draft from a
+      // background refresh. Submission has its own ownership guard.
+      this.refs.table.inert = Boolean(store.lastRefreshError || (pending && !this.editingName));
+    }
+  }
+
+  currentRows(store) {
+    return (
+      !this.destroyed &&
+      this.visible &&
+      store &&
+      !store.destroyed &&
+      !store.kernel.destroyed &&
+      store === this.variableStore &&
+      !store.refreshing &&
+      !store.filtering &&
+      !store.lastRefreshError &&
+      this.refs.table &&
+      !this.refs.table.inert
+    );
   }
 
   handleEdit = (name, newValue) => {
@@ -206,14 +260,16 @@ class Variables {
 
   // jupyter-explorer is another package; hand it the name through the service
   // it provides. With that package absent there is simply nothing to jump to.
-  handleExplore = (name) => {
+  handleExplore = (name, owner) => {
+    if (!this.currentRows(owner)) return;
     const kernel = this.store.liveKernel;
     if (kernel) {
       this.store.explore(kernel, name);
     }
   };
 
-  startEditing(variable) {
+  startEditing(variable, owner = this.variableStore) {
+    if (!this.currentRows(owner)) return;
     const repr = variable.repr || {};
     this.editValue = repr.text || repr.pretty || "";
     // What the field started with. A repr is rarely valid Python — a summary
@@ -221,23 +277,35 @@ class Variables {
     // garbage; an edit is submitted only when the user actually changed it.
     this.editOriginal = this.editValue;
     this.editingName = variable.name;
+    this.editingStore = owner;
+    this.editingGeneration = owner.kernel.generation;
     etch.update(this);
   }
 
   stopEditing() {
     this.editingName = null;
+    this.editingStore = null;
     etch.update(this);
   }
 
   submitEdit() {
+    if (
+      !this.currentRows(this.editingStore) ||
+      this.editingGeneration !== this.editingStore.kernel.generation
+    )
+      return;
     if (this.editingName && this.editValue !== "" && this.editValue !== this.editOriginal) {
       this.handleEdit(this.editingName, this.editValue);
     }
     this.stopEditing();
   }
 
-  renderValueCell(variable) {
-    if (this.editingName === variable.name) {
+  renderValueCell(variable, owner) {
+    if (
+      this.editingName === variable.name &&
+      this.editingStore === owner &&
+      this.editingGeneration === owner.kernel.generation
+    ) {
       return (
         <input
           type="text"
@@ -264,7 +332,7 @@ class Variables {
       <div
         className="variable-value editable"
         title="Double-click to edit"
-        onDoubleClick={() => this.startEditing(variable)}
+        onDoubleClick={() => this.startEditing(variable, owner)}
       >
         {renderRepr(expanded && preview.repr ? preview.repr : variable.repr)}
         {variable.previewable ? (
@@ -272,7 +340,9 @@ class Variables {
             className="btn btn-xs"
             type="button"
             attributes={{ "aria-expanded": expanded ? "true" : "false" }}
-            onClick={() => this.variableStore?.previewVariable(variable.name)}
+            onClick={() => {
+              if (this.currentRows(owner)) owner.previewVariable(variable.name);
+            }}
             onDoubleClick={(event) => event.stopPropagation()}
           >
             {expanded ? "Hide preview" : "Preview"}
@@ -359,7 +429,7 @@ class Variables {
           className="variable-wrapper"
           attributes={{ "data-scrollbar": "auto", "data-scroll-wheel": "" }}
         >
-          <table className="variable-table">
+          <table className="variable-table" ref="table">
             <thead>
               <tr className="variable-header">
                 <th>Name</th>
@@ -373,14 +443,16 @@ class Variables {
                   <td className="variable-name">
                     <a
                       className="variable-name-link"
-                      onClick={() => this.handleExplore(variable.name)}
+                      onClick={() => this.handleExplore(variable.name, variableStore)}
                       title="Open in jupyter-explorer"
                     >
                       {variable.name}
                     </a>
                   </td>
                   <td className="variable-type">{variable.type}</td>
-                  <td className="variable-value-cell">{this.renderValueCell(variable)}</td>
+                  <td className="variable-value-cell">
+                    {this.renderValueCell(variable, variableStore)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -419,11 +491,23 @@ class Variables {
             </div>
           ) : null}
         </div>
+        {data.length && variableStore.lastRefreshError ? (
+          <div className="variables-refresh-error text-error" attributes={{ role: "status" }}>
+            Previous values. {variableStore.lastRefreshError}
+          </div>
+        ) : null}
+        {data.length ? (
+          <span className="dock-refresh-progress" attributes={{ "aria-hidden": "true" }} />
+        ) : null}
       </div>
     );
   }
 
   update() {
+    if (!this.visible) {
+      this.needsRender = true;
+      return Promise.resolve();
+    }
     return etch.update(this);
   }
 

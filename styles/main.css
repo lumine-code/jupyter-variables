@@ -3,11 +3,20 @@
  * pane element now, and code / pre inherit what jupyter-repl used to set.
  */
 .jupyter-variables .variables-panel {
+  position: relative;
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
+
+  .variables-refresh-error {
+    flex: none;
+    max-height: 30%;
+    padding: 4px 8px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
 
   .variables-controls {
     flex: 0 0 auto;

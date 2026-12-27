@@ -480,6 +480,85 @@ describe("variables panel", () => {
     assert.equal(component.element.querySelector(".dock-loading"), null);
     assert.equal(component.element.querySelector(".variable-name").textContent, "total");
   });
+  it("identifies a retained namespace after timeout and unlocks only the new result", async () => {
+    const kernel = fakeKernel();
+    kernel.requests = [];
+    session.setProvider(fakeProvider(kernel));
+    render();
+    const store = session.storeFor();
+    store.setVariables(variables("cached"));
+    flush(component);
+    const row = () => component.element.querySelector(".variable-row");
+    const original = row();
+    const filter = component.element.querySelector(".filter-editor lumine-text-editor");
+    const opened = [];
+    session.setExplorer({ explore: (owner, name) => opened.push([owner, name]) });
+    const explore = () => row().querySelector(".variable-name-link").click();
+
+    component.handleRefresh();
+    assert.equal(component.element.getAttribute("aria-busy"), "true");
+    assert.ok(row() === original);
+    explore();
+    assert.equal(opened.length, 0);
+    kernel.requests[0].finish({ status: "timeout" });
+    await globalThis.conditionPromise(() => Boolean(store.lastRefreshError));
+    flush(component);
+    assert.equal(component.element.getAttribute("aria-busy"), "false");
+    assert.ok(row() === original);
+    const error = component.element.querySelector(".variables-refresh-error");
+    assert.match(error.textContent, /timeout/);
+    assert.equal(error.getAttribute("role"), "status");
+    assert.ok(row().closest("[inert]"));
+    assert.equal(filter.closest("[inert]"), null);
+    explore();
+    row()
+      .querySelector(".variable-value")
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    assert.equal(component.editingName, null);
+    assert.equal(opened.length, 0);
+
+    component.handleRefresh();
+    kernel.requests[1].finish({
+      outputs: [
+        { output_type: "stream", name: "stdout", text: JSON.stringify(variables("replacement")) },
+      ],
+    });
+    await globalThis.conditionPromise(() => !store.refreshing);
+    flush(component);
+    assert.equal(component.element.querySelector(".variables-refresh-error"), null);
+    assert.ok(row().textContent.includes("replacement"));
+    assert.equal(row().closest("[inert]"), null);
+    explore();
+    assert.equal(opened.length, 1);
+    assert.ok(opened[0][0] === kernel);
+    assert.equal(opened[0][1], "replacement");
+  });
+  it("cannot use stale row events on a new kernel or submit a draft from a previous generation", () => {
+    const kernel = fakeKernel();
+    session.setProvider(fakeProvider(kernel));
+    render();
+    const store = session.storeFor();
+    const values = variables("shared");
+    store.setVariables(values);
+    flush(component);
+    const link = component.element.querySelector(".variable-name-link");
+    const opened = [];
+    session.setExplorer({ explore: (owner, name) => opened.push([owner, name]) });
+    component.startEditing(values[0]);
+    component.editValue = "stale";
+    kernel.generation++;
+    component.submitEdit();
+    assert.deepEqual(kernel.executed, []);
+    component.stopEditing();
+    store.fetchVariables();
+    assert.equal(component.element.getAttribute("aria-busy"), "true");
+    session.setProvider(fakeProvider(fakeKernel()));
+    link.click();
+    assert.equal(opened.length, 0);
+    session.setProvider(null);
+    flush(component);
+    assert.equal(component.element.hasAttribute("aria-busy"), false);
+  });
   it("keeps controls above distinct empty namespace and filter results", async () => {
     session.setProvider(fakeProvider(fakeKernel()));
     await settle();
@@ -534,6 +613,26 @@ describe("variables panel", () => {
     component.submitEdit();
     await settle();
     assert.deepEqual(kernel.executed, ['globals()["total"] = 43']);
+  });
+
+  it("does not commit a blurred draft while hidden or after the kernel retires", () => {
+    const kernel = fakeKernel();
+    session.setProvider(fakeProvider(kernel));
+    render();
+    const rows = variables("total");
+    session.storeFor().setVariables(rows);
+    flush(component);
+    component.startEditing(rows[0]);
+    component.editValue = "stale";
+    component.setVisible(false);
+    component.submitEdit();
+    component.setVisible(true);
+    kernel.destroyed = true;
+    Object.defineProperty(kernel, "generation", {
+      get: () => assert.fail("Cannot read a retired kernel"),
+    });
+    component.submitEdit();
+    assert.deepEqual(kernel.executed, []);
   });
 });
 
@@ -658,6 +757,53 @@ print(json.dumps({
   });
 });
 describe("variables pane teardown", () => {
+  it("pauses kernel reads and table updates for a hidden or covered dock tab", async (t) => {
+    const workspace = lumine.workspace;
+    globalThis.attachToDOM(workspace.getElement());
+    lumine.config.set("jupyter-variables.autoRefresh", true);
+    const kernel = fakeKernel();
+    kernel.requests = [];
+    const session = new VariablesSession();
+    session.setProvider(fakeProvider(kernel));
+    const item = new VariablesPane(session);
+    t.after(() => {
+      item.destroy();
+      session.destroy();
+    });
+    const store = session.storeFor();
+    assert.equal(kernel.idleCallbacks.length, 0);
+    assert.equal(kernel.requests.length, 0);
+    workspace.showDockItem(item);
+    await item.component.update();
+    assert.equal(kernel.idleCallbacks.length, 1);
+    assert.equal(kernel.requests.length, 1);
+    const pane = workspace.paneForItem(item);
+    pane.activateItem({
+      element: document.createElement("div"),
+      getTitle: () => "Other",
+      getAllowedLocations: () => ["right"],
+    });
+    assert.equal(kernel.idleCallbacks.length, 0);
+    assert.ok(kernel.requests[0].disposed);
+    const render = t.mock.method(item.component, "render");
+    store.setVariables(variables("one"));
+    store.setVariables(variables("two"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    assert.equal(render.mock.callCount(), 0);
+    workspace.showDockItem(item);
+    assert.equal(kernel.requests.length, 2);
+    assert.equal(kernel.idleCallbacks.length, 1);
+    assert.equal(item.element.querySelector(".variable-name").textContent, "two");
+    workspace.getRightDock().hide();
+    assert.equal(kernel.idleCallbacks.length, 0);
+    assert.ok(kernel.requests[1].disposed);
+    workspace.getRightDock().show();
+    assert.equal(kernel.requests.length, 3);
+    item.destroy();
+    assert.equal(kernel.idleCallbacks.length, 0);
+    assert.ok(kernel.requests[2].disposed);
+  });
+
   // A pane drops an item only when the item tells it so; losing the kernel
   // service destroys the item directly rather than through `pane.destroyItem`.
   it("leaves no tab behind when destroyed directly", async () => {
