@@ -420,6 +420,113 @@ describe("variables panel", () => {
     flush(component);
     return component;
   }
+
+  function preparePreview() {
+    const kernel = fakeKernel();
+    kernel.requests = [];
+    session.setProvider(fakeProvider(kernel));
+    session.setViewActive(true);
+    const store = session.storeFor();
+    const rows = [
+      { name: "formula", type: "Math", repr: { text: "$literal$" }, previewable: true },
+    ];
+    store.setVariables(rows);
+    render();
+    async function show(latex) {
+      component.element.querySelector(".variable-value button").click();
+      kernel.requests.at(-1).finish({
+        outputs: [
+          {
+            output_type: "stream",
+            name: "stdout",
+            text: JSON.stringify([{ name: "formula", repr: { latex } }]),
+          },
+        ],
+      });
+      await settle();
+      flush(component);
+      return component.refs.latex;
+    }
+    return { kernel, store, rows, show };
+  }
+
+  it("typesets only the selected preview and preserves literal text around its equations", async (t) => {
+    const convert = t.mock.method(lumine.tools.math, "renderLatexRuns");
+    const { kernel, show } = preparePreview();
+    assert.equal(convert.mock.callCount(), 0);
+    assert.equal(kernel.requests.length, 0);
+    const preview = await show("<b>Value</b> $x^2$ and $$y$$");
+    await preview.ready;
+    flush(component);
+    assert.equal(kernel.requests.length, 1);
+    assert.equal(convert.mock.callCount(), 1);
+    const value = component.element.querySelector(".repr-latex");
+    assert.ok(value.textContent.includes("<b>Value</b>"));
+    assert.equal(value.querySelector("b"), null);
+    assert.ok(value.querySelector(".lumine-math-inline svg"));
+    assert.ok(value.querySelector(".lumine-math-display svg"));
+    assert.equal(value.querySelector("[data-mjx-error]"), null);
+    assert.equal(value.querySelector("[role=math]").getAttribute("aria-label"), "x^2");
+    assert.equal(value.hasAttribute("aria-busy"), false);
+
+    // Rebuilding a panel with an expanded row should issue one conversion.
+    // The initial kernel subscription must not cancel the fresh mount.
+    component.destroy();
+    render();
+    await component.refs.latex.ready;
+    assert.equal(kernel.requests.length, 1);
+    assert.equal(convert.mock.callCount(), 2);
+    assert.ok(component.element.querySelector(".repr-latex svg"));
+  });
+
+  it("retires pending math on collapse, a fresh snapshot and hiding the panel", async (t) => {
+    const calls = [];
+    t.mock.method(lumine.tools.math, "renderLatexRuns", (_source, { signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      calls.push({ signal, resolve });
+      return promise;
+    });
+    const { kernel, store, rows, show } = preparePreview();
+    for (const dismiss of [
+      () => component.element.querySelector(".variable-value button").click(),
+      () => store.setVariables(rows),
+      () => {
+        session.setViewActive(false);
+        component.setVisible(false);
+      },
+    ]) {
+      const preview = await show("$x$");
+      const call = calls.at(-1);
+      assert.equal(call.signal.aborted, false);
+      dismiss();
+      assert.equal(call.signal.aborted, true);
+      call.resolve([{ kind: "text", text: "obsolete" }]);
+      await preview.ready;
+      assert.equal(preview.element.textContent, "$x$");
+      if (component.visible) flush(component);
+      else {
+        session.setViewActive(true);
+        component.setVisible(true);
+      }
+      assert.equal(component.element.querySelector(".repr-latex"), null);
+      assert.ok(component.element.textContent.includes("$literal$"));
+    }
+    assert.equal(calls.length, 3);
+    assert.equal(kernel.requests.length, 3);
+  });
+
+  it("retains the literal LaTeX source when conversion fails", async (t) => {
+    t.mock.method(lumine.tools.math, "renderLatexRuns", async () => {
+      throw new Error("Renderer unavailable");
+    });
+    const { show } = preparePreview();
+    const preview = await show("<b>Value</b> $x$");
+    await preview.ready;
+    assert.equal(preview.element.textContent, "<b>Value</b> $x$");
+    assert.equal(preview.element.childElementCount, 0);
+    assert.equal(preview.element.hasAttribute("aria-busy"), false);
+  });
+
   it("says so when no kernel is running", async () => {
     session.setProvider(fakeProvider(null));
     render();
@@ -722,6 +829,54 @@ print(json.dumps({"summary": summary, "before": calls_before_preview, "after": v
     assert.equal(result.after, 1);
     assert.equal(result.preview.repr.html, undefined);
     assert.equal(result.preview.repr.text, "BigHTML(summary)");
+  });
+  it("requests a bounded LaTeX display only when the selected value needs one", () => {
+    const harness = `
+import contextlib, io, json
+class Formula:
+    def __init__(self, result):
+        self.calls = 0
+        self.result = result
+    def _repr_latex_(self):
+        self.calls += 1
+        if self.result is None:
+            raise ValueError("unavailable")
+        return self.result
+    def __repr__(self):
+        return "fallback"
+class Markdown(Formula):
+    def _repr_markdown_(self):
+        return "See $x$."
+class Large(list):
+    calls = 0
+    def _repr_latex_(self):
+        self.calls += 1
+        return "$large$"
+other = Formula("$other$")
+def show(value):
+    ns = {"__builtins__": __builtins__, "value": value, "other": other}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(${JSON.stringify(VARIABLES_CODE)}, ns)
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        exec(${JSON.stringify(previewCode("value"))}, ns)
+    return [getattr(value, "calls", 0), json.loads(buf.getvalue())[0]["repr"]]
+cases = [Formula("$x$"), Formula(("$$y$$", {"width": 1})), Formula("x" * 10001),
+         Formula(None), Formula(123), Markdown("$ignored$"), Large(range(1001))]
+print(json.dumps([[show(value) for value in cases], other.calls]))
+`;
+    const [cases, otherCalls] = JSON.parse(
+      execFileSync(python, ["-c", harness], { windowsHide: true, encoding: "utf8", timeout: 5000 }),
+    );
+    assert.equal(otherCalls, 0);
+    assert.deepEqual(cases, [
+      [1, { latex: "$x$" }],
+      [1, { latex: "$$y$$" }],
+      [1, { text: "fallback" }],
+      [1, { text: "fallback" }],
+      [1, { text: "fallback" }],
+      [0, { markdown: "See $x$." }],
+      [0, { text: "Large(length=1,001)" }],
+    ]);
   });
   it("reads a namespace without disturbing it", async () => {
     const harness = `

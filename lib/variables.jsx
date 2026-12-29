@@ -38,8 +38,58 @@ function ansiNodes(text) {
 
 const IMAGE_STYLE = { maxWidth: "200px", maxHeight: "100px" };
 
+// Only the expanded row owns a conversion. Keep its macros isolated from
+// the REPL and avoid re-rendering the entire table when the worker replies.
+class LatexPreview {
+  constructor(props) {
+    etch.initialize(this);
+    this.update(props);
+  }
+
+  render() {
+    return <div className="repr-latex" />;
+  }
+
+  update({ preview }) {
+    if (preview === this.preview && !this.controller.signal.aborted) return;
+    this.controller?.abort();
+    this.controller = new AbortController();
+    this.preview = preview;
+    this.ready = this.typeset(preview.repr.latex, this.controller.signal);
+  }
+
+  async typeset(source, signal) {
+    const element = this.element;
+    element.textContent = source;
+    element.setAttribute("aria-busy", "true");
+    try {
+      const math = lumine.tools.math;
+      const runs = await math.renderLatexRuns(source, { signal });
+      if (signal.aborted) return;
+      const document = element.ownerDocument;
+      const fragment = document.createDocumentFragment();
+      for (const run of runs) fragment.append(math.createElement(run, { document }));
+      element.replaceChildren(fragment);
+    } catch {
+      // The literal source remains readable if typesetting is unavailable.
+    } finally {
+      if (!signal.aborted) element.removeAttribute("aria-busy");
+    }
+  }
+
+  cancel() {
+    this.controller.abort();
+  }
+
+  destroy() {
+    this.cancel();
+    return etch.destroySync(this);
+  }
+}
+
 /** A variable's value, in whichever representation the kernel supplied. */
-function renderRepr(repr) {
+function renderRepr(summary, preview) {
+  const repr = preview?.repr ?? summary;
   if (!repr) return null;
 
   if (repr.markdown) {
@@ -55,6 +105,9 @@ function renderRepr(repr) {
   }
   if (repr.html) {
     return <div className="repr-html" innerHTML={sanitizeHTML(repr.html)} />;
+  }
+  if (preview?.repr && typeof repr.latex === "string" && repr.latex) {
+    return <LatexPreview ref="latex" preview={preview} />;
   }
   if (repr.png) {
     return (
@@ -181,8 +234,12 @@ class Variables {
   watchCurrentKernel() {
     this.variablesSubscription?.dispose();
     const variableStore = this.variableStore;
+    const mounted = this.refs.latex;
+    if (mounted && mounted.preview !== variableStore?.preview) mounted.cancel();
     this.variablesSubscription = variableStore
       ? variableStore.onDidUpdate((change) => {
+          const latex = this.refs.latex;
+          if (latex && latex.preview !== variableStore.preview) latex.cancel();
           // A refresh of a populated table needs no second render of up
           // to 1000 rows. The new snapshot unlocks it after the DOM patch.
           if (change?.refreshStarted && this.visible) this.syncRefresh(variableStore);
@@ -199,7 +256,9 @@ class Variables {
     this.visible = visible;
     if (!visible) {
       // Hiding cancels pending requests, including first-load placeholders.
-      if (this.element.getAttribute("aria-busy") === "true") this.needsRender = true;
+      this.refs.latex?.cancel();
+      if (this.refs.preview || this.element.getAttribute("aria-busy") === "true")
+        this.needsRender = true;
       return;
     }
     if (this.needsRender) {
@@ -331,10 +390,11 @@ class Variables {
     return (
       <div
         className="variable-value editable"
+        ref={expanded ? "preview" : undefined}
         title="Double-click to edit"
         onDoubleClick={() => this.startEditing(variable, owner)}
       >
-        {renderRepr(expanded && preview.repr ? preview.repr : variable.repr)}
+        {renderRepr(variable.repr, expanded ? preview : null)}
         {variable.previewable ? (
           <button
             className="btn btn-xs"

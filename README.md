@@ -7,7 +7,7 @@ Everything the kernel is holding, with its type and the best representation it c
 ## Features
 
 - **The whole namespace**: every user-defined name, with its type and value.
-- **Rich values**: renders the Markdown, HTML or image representation a kernel offers, falling back to its text.
+- **Rich values**: previews Markdown, HTML, LaTeX and images with a plain text fallback.
 - **Edit in place**: double-click a value, type a new one, and it is assigned in the kernel; leaving it untouched assigns nothing.
 - **Filter by name**: a filter field narrows the table as you type.
 - **Auto-refresh**: follow the kernel and re-read the namespace every time it falls idle, paused while the panel is closed.
@@ -37,6 +37,8 @@ Only Python kernels are supported; the panel says so rather than showing an empt
 Auto-refresh is off by default, and the setting decides what each new kernel starts with. It re-reads the namespace every time the kernel falls idle, which costs a round trip after every cell — worth it while you are working through a dataframe, wasteful during a long run. Closing the panel pauses it: nothing is re-read while there is nothing on screen to read it, and reopening picks up where it left off.
 
 Refreshing shows lightweight summaries for up to 1,000 variables or 256 KiB. Use the name filter to find variables outside that snapshot. Open **Preview** on a row to compute its rich representation. Large dataframes and collections still show summaries, and image previews are limited to 256 KiB per representation. A fresh snapshot clears the current preview.
+
+For values such as `IPython.display.Math` and symbolic expressions, **Preview** requests `_repr_latex_()` when the selected value has no Markdown or HTML preview. MathJax typesets up to 10,000 characters of LaTeX locally. Definitions stay within that preview. Namespace scans never call the LaTeX hook.
 
 The walk leaves the namespace exactly as it found it: its own imports are local to it, and nothing it needs is added to or hidden from what you see.
 

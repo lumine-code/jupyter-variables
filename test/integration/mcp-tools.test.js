@@ -119,6 +119,18 @@ describe("cached variable MCP tools", () => {
     );
     assert.equal(kernels[1].request.mock.callCount(), 0);
   });
+  it("reports bounded LaTeX only for the requested cached preview", () => {
+    const store = session.storeFor(kernels[0]);
+    store.setVariables([{ name: "formula", type: "Math", repr: { text: "<Math>" } }]);
+    store.preview = { name: "formula", repr: { latex: "$" + "x".repeat(200) + "$" } };
+    const args = { kernelId: "first", maxChars: 64 };
+    const { variable } = tools.GetJupyterVariable.execute({ ...args, name: "formula" });
+    assert.deepEqual(variable.availableRepresentations, ["text/plain", "text/latex"]);
+    assert.equal(variable.repr.latex.length, 64);
+    assert.equal(variable.truncated, true);
+    assert.equal(tools.ListJupyterVariables.execute(args).variables[0].repr.latex, undefined);
+    assert.equal(kernels[0].request.mock.callCount(), 0);
+  });
   it("distinguishes a missing cache from a successfully cached empty namespace", async () => {
     const store = session.storeFor(kernels[0]);
     assert.equal(

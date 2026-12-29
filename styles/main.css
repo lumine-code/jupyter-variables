@@ -101,6 +101,14 @@
         font-style: italic;
         color: var(--text-color-subtle);
       }
+
+      /* Wide equations scroll inside their value cell in a narrow dock. */
+      .repr-latex,
+      .repr-markdown {
+        contain: inline-size;
+        overflow-x: auto;
+        overflow-wrap: anywhere;
+      }
     }
   }
 }

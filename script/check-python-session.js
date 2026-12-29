@@ -173,7 +173,7 @@ async function run() {
   await execute(
     api,
     `import numpy as np, pandas as pd, pyarrow as pa
-from IPython.display import HTML, Image, Markdown
+from IPython.display import HTML, Image, Markdown, Math
 import base64
 array = np.arange(6).reshape(2, 3)
 frame = pd.DataFrame({'value': [1, 2], 'label': ['zażółć', '😀']})
@@ -181,6 +181,7 @@ arrow_table = pa.Table.from_pandas(frame)
 large_frame = pd.DataFrame({'value': np.arange(11001)})
 html = HTML('<strong>live namespace</strong>')
 markdown = Markdown('**live markdown**')
+formula = Math('x^2')
 image = Image(data=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII='), format='png')
 total = 41
 _get_variables = object()
@@ -210,6 +211,7 @@ _expected_names.add('_expected_names')`,
   assert.equal((await preview("large_frame")).html, undefined);
   assert.equal((await preview("html")).html, "<strong>live namespace</strong>");
   assert.equal((await preview("markdown")).markdown, "**live markdown**");
+  assert.match((await preview("formula")).latex, /^\$.*x\^2\$$/);
   assert(
     Buffer.from((await preview("image")).png, "base64")
       .subarray(0, 4)
