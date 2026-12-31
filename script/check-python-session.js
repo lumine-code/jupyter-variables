@@ -27,7 +27,6 @@ const versions = JSON.parse(
   ),
 );
 const { Emitter, Disposable, CompositeDisposable } = peerRequire("@lumine-code/event-kit");
-const esbuild = peerRequire("esbuild");
 const peerLib = path.join(path.resolve(peerRoot), "lib");
 const temporaryParent = fs.realpathSync.native(
   process.env.LUMINE_TEST_TEMP_DIR || process.env.RUNNER_TEMP || os.tmpdir(),
@@ -74,14 +73,6 @@ Module._load = function (name, parent, isMain) {
   if (name === "lumine") return { Emitter, Disposable, CompositeDisposable, terminateOwnedProcess };
   if (name === "./store" && parent?.filename.startsWith(peerLib + path.sep)) return editorStore;
   return originalLoad.call(this, name, parent, isMain);
-};
-require.extensions[".jsx"] = (module, filename) => {
-  const { code } = esbuild.transformSync(fs.readFileSync(filename, "utf8"), {
-    loader: "jsx",
-    format: "cjs",
-    jsxFactory: "etch.dom",
-  });
-  module._compile(code, filename);
 };
 
 const ZMQKernel = peerRequire("./lib/zmq-kernel");
