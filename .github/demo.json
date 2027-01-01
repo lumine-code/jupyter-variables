@@ -1,9 +1,9 @@
 {
   "title": "jupyter-variables",
   "description": "Use jupyter-variables with the running Python kernel.",
-  "recordedOn": "2026-11-19",
-  "sourceRevision": "0c9c218d9b7be43a7ec56f9d814f616c70ede337",
-  "themeSourceRevision": "e477cb9a3576f124b0d415183e8d608fbae0182e",
+  "recordedOn": "2027-01-01",
+  "sourceRevision": "ab8ea6a834957e6c32598dda41e627199f48caa6",
+  "themeSourceRevision": "7cc48f9da559b417247d1bb5449501b6b000b471",
   "mode": "normal",
   "fontSettings": "default",
   "scenario": "demo.js",
@@ -11,8 +11,8 @@
   "environment": {
     "platform": "win32",
     "arch": "x64",
-    "electron": "45.4.1",
-    "chrome": "156.0.8078.100",
+    "electron": "45.8.2",
+    "chrome": "156.0.8078.159",
     "devicePixelRatio": 1,
     "locale": "en-GB",
     "fontFamily": "Fira Code, Menlo, DejaVu Sans Mono, Consolas, monospace",
@@ -21,40 +21,40 @@
   },
   "viewport": { "width": 1200, "height": 760 },
   "cornerRadius": 10,
-  "privacy": { "version": 1, "location": "neutral", "textChecked": true },
+  "privacy": { "version": 1, "location": "local-scratch", "textChecked": true },
   "sources": {
     "editor": {
-      "revision": "05022677e13401cb5304b0456d59642d34467d78",
-      "dirty": true,
-      "workingTreeHash": "5730c1613824518d2e522f32b230af744ed9c4668cf91af0a4ef902a484966c4"
+      "revision": "351195eb471ed73410a3b8a85922d4186e2a0788",
+      "dirty": false,
+      "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "package": {
-      "revision": "0c9c218d9b7be43a7ec56f9d814f616c70ede337",
+      "revision": "ab8ea6a834957e6c32598dda41e627199f48caa6",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "jupyter-variables": {
-      "revision": "0c9c218d9b7be43a7ec56f9d814f616c70ede337",
+      "revision": "ab8ea6a834957e6c32598dda41e627199f48caa6",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "jupyter-cells": {
-      "revision": "5081a887c8a9f4ca572c5909e36a9054711ff621",
+      "revision": "f005ba3776a0425a13a9bb17649970858aa757db",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "jupyter-repl": {
-      "revision": "c683d5cfc67d6a20ab9ba123fd4a475859b0f6db",
+      "revision": "594852bc5e0bdbbd5f0f0f875394954ce650cc99",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "language-python": {
-      "revision": "6e7a49fccf185b4bdeff116043b7e2a052d056ca",
+      "revision": "8d2030c513c556da8810ad4e055b91da1975d012",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "one-theme": {
-      "revision": "e477cb9a3576f124b0d415183e8d608fbae0182e",
+      "revision": "7cc48f9da559b417247d1bb5449501b6b000b471",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     }
@@ -71,7 +71,7 @@
       "label": "Use jupyter-variables with the running Python kernel.",
       "width": 1200,
       "height": 760,
-      "sha256": "109e68a7dbf102fbaec54d83e41f9a711aa9453c633d0e5661b3d8f6b05494fa"
+      "sha256": "85ea0f9db03d747992400358e7586218b9e52b6e7423e5a12cae131fd83ab988"
     }
   ]
 }
