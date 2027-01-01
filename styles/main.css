@@ -60,13 +60,28 @@
     flex: 1 1 auto;
     min-height: 0;
     padding: 0 8px 8px;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: auto;
+    background-color: var(--dock-scroll-background-color, transparent);
     cursor: default;
 
     .variable-table {
       flex: none;
       width: 100%;
+      /* Keep the columns steady as an unusually wide row scrolls in and out. */
+      table-layout: fixed;
+      border-spacing: 0;
+      th:first-child {
+        width: 31%;
+      }
+      th:nth-child(2) {
+        width: 24%;
+      }
+      .variable-gap td {
+        padding: 0;
+        border: 0;
+        height: 0;
+        line-height: 0;
+      }
 
       > thead {
         position: sticky;
@@ -93,8 +108,19 @@
         white-space: nowrap;
       }
 
-      .variable-name {
-        white-space: nowrap;
+      /* A Python identifier or type can be wider than the whole dock.
+         Let the table shrink while keeping the value field reachable. */
+      .variable-name,
+      .variable-type,
+      .variable-value-cell {
+        overflow-wrap: anywhere;
+      }
+
+      .variable-editor {
+        display: block;
+        box-sizing: border-box;
+        min-width: 0;
+        width: 100%;
       }
 
       .variable-type {
@@ -103,7 +129,12 @@
       }
 
       /* Wide equations scroll inside their value cell in a narrow dock. */
+      .repr-image {
+        max-inline-size: 100%;
+        object-fit: contain;
+      }
       .repr-latex,
+      .repr-html,
       .repr-markdown {
         contain: inline-size;
         overflow-x: auto;

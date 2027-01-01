@@ -2,7 +2,6 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { recordRequest, settle } = require("../helpers/request-fixture");
 const etch = require("@lumine-code/etch");
-const Variables = require("../../lib/variables");
 const VariablesSession = require("../../lib/variables-session");
 const { VariablesStore, VARIABLES_CODE, previewCode } = require("../../lib/variables-store");
 const VariablesPane = require("../../lib/variables-pane");
@@ -414,6 +413,9 @@ describe("variables panel", () => {
     session.destroy();
   });
   function render() {
+    // Other suites can unload the package. Bind the view and its output
+    // service from the same package lifetime.
+    const Variables = require("../../lib/variables");
     component = new Variables({
       store: session,
     });
@@ -449,6 +451,51 @@ describe("variables panel", () => {
     }
     return { kernel, store, rows, show };
   }
+
+  it("shows literal HTML while the output provider is absent and when it unloads", async (t) => {
+    const renderer = require("../../lib/output-renderer");
+    const source = "<p><b>Preview</b> &amp; text</p>";
+    const { kernel } = preparePreview();
+    component.element.querySelector(".variable-value button").click();
+    kernel.requests.at(-1).finish({
+      outputs: [
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: JSON.stringify([{ name: "formula", repr: { html: source } }]),
+        },
+      ],
+    });
+    await settle();
+    flush(component);
+    const literal = () => {
+      const pre = component.element.querySelector(".repr-html-source");
+      assert.ok(pre, "HTML must have a literal fallback");
+      assert.equal(pre.textContent, source);
+      assert.equal(pre.childElementCount, 0);
+      assert.equal(component.element.querySelector(".repr-html"), null);
+    };
+    literal();
+    const sanitizeHtml = t.mock.fn(() => "<strong>Formatted preview</strong>");
+    const service = { sanitizeHtml, ansiNodes: (text) => text };
+    const provider = renderer.consume(service);
+    t.after(() => provider.dispose());
+    assert.ok(renderer.get() === service, "the current renderer did not acquire the service");
+    flush(component);
+    assert.ok(
+      sanitizeHtml.mock.callCount() > 0,
+      "the preview was not refreshed after service activation",
+    );
+    assert.equal(sanitizeHtml.mock.calls[0].arguments[0], source);
+    assert.equal(
+      component.element.querySelector(".repr-html strong")?.textContent,
+      "Formatted preview",
+    );
+    provider.dispose();
+    flush(component);
+    literal();
+    assert.equal(kernel.requests.length, 1);
+  });
 
   it("typesets only the selected preview and preserves literal text around its equations", async (t) => {
     const convert = t.mock.method(lumine.tools.math, "renderLatexRuns");
@@ -690,6 +737,373 @@ describe("variables panel", () => {
     flush(component);
     assert.equal(message().textContent, "No variables to display.");
   });
+  function attached(t, items = variables("total", "other"), width = 300) {
+    const kernel = fakeKernel();
+    session.setProvider(fakeProvider(kernel));
+    const store = session.storeFor();
+    store.setVariables(items);
+    const style = lumine.themes.requireStylesheet(require.resolve("../../styles/main.css"));
+    t.after(() => style.dispose());
+    const panel = document.createElement("div");
+    panel.className = "jupyter-variables";
+    panel.style.cssText = "position:fixed;top:10px;left:10px;height:340px;width:" + width + "px";
+    const view = render();
+    panel.append(view.element);
+    globalThis.attachToDOM(panel);
+    flush(component);
+    const port = component.element.querySelector(".variable-wrapper");
+    const cells = () => [...component.element.querySelectorAll(".variable-value.editable")];
+    const start = () => {
+      cells()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      flush(component);
+      return port.querySelector("input.variable-editor");
+    };
+    return { kernel, store, port, cells, start };
+  }
+
+  it("focuses a double-clicked value and selects its literal without moving the list", async (t) => {
+    const items = variables(...Array.from({ length: 80 }, (_, i) => "score_" + i));
+    items[31].repr.text = "381.04";
+    const { port, cells, kernel } = attached(t, items);
+    assert.ok(port.clientHeight > 0 && port.scrollHeight > port.clientHeight * 2);
+    const cell = cells()[31];
+    port.scrollTop = cell.getBoundingClientRect().top - port.getBoundingClientRect().top - 105;
+    const top = port.scrollTop;
+    assert.ok(top > 0);
+    cell.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    flush(component);
+    await new Promise(requestAnimationFrame);
+    const input = port.querySelector("input.variable-editor");
+    assert.ok(input && input === document.activeElement, "the new input must receive the next key");
+    assert.equal(input.value, "381.04");
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, input.value.length]);
+    assert.ok(Math.abs(port.scrollTop - top) <= 1, "editing moved the table");
+    assert.equal(input.getAttribute("aria-label"), "Value of score_31");
+    input.value = "94";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }),
+    );
+    assert.deepEqual(kernel.executed, []);
+    assert.equal(component.editingName, "score_31");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flush(component);
+    assert.deepEqual(kernel.executed, []);
+    assert.ok(!port.querySelector("input.variable-editor"));
+  });
+
+  it("never redirects a newer focus choice or a hidden edit to the value input", async (t) => {
+    const { port, cells } = attached(t);
+    const target = document.createElement("input");
+    globalThis.attachToDOM(target);
+    cells()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    target.focus();
+    flush(component);
+    await new Promise(requestAnimationFrame);
+    assert.ok(port.querySelector("input.variable-editor"));
+    assert.ok(document.activeElement === target, "the later field must retain focus");
+    component.stopEditing();
+    flush(component);
+    target.blur();
+    cells()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    component.setVisible(false);
+    flush(component);
+    component.setVisible(true);
+    await new Promise(requestAnimationFrame);
+    assert.ok(!port.querySelector("input.variable-editor")?.matches(":focus"));
+  });
+
+  it("does not apply an old input, blur or Enter to a new edit", async (t) => {
+    const { kernel, store, start } = attached(t);
+    const former = start();
+    component.startEditing(store.variables[1]);
+    former.value = "99";
+    former.dispatchEvent(new Event("input", { bubbles: true }));
+    former.dispatchEvent(new FocusEvent("blur"));
+    former.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    assert.equal(component.editingName, "other");
+    assert.equal(component.editValue, "1");
+    assert.deepEqual(kernel.executed, []);
+    component.stopEditing();
+    flush(component);
+    const field = start();
+    field.value = "100";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    field.dispatchEvent(new FocusEvent("blur"));
+    await settle();
+    assert.deepEqual(kernel.executed, ['globals()["total"] = 100']);
+  });
+
+  it("cannot recreate a variable removed from the current namespace by committing its draft", (t) => {
+    const { kernel, store, start } = attached(t);
+    const input = start();
+    input.value = "9";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    store.setVariables(variables("other"));
+    input.dispatchEvent(new FocusEvent("blur"));
+    flush(component);
+    assert.deepEqual(kernel.executed, []);
+    assert.equal(component.editingName, null);
+    store.setVariables(variables("total", "other"));
+    flush(component);
+    assert.ok(!component.element.querySelector("input.variable-editor"));
+  });
+
+  it("keeps a long name, type, value and input reachable in a narrow pane", (t) => {
+    const [item] = variables("identifier_".repeat(12));
+    item.type = "LongType".repeat(8);
+    item.repr.text = "x".repeat(140);
+    item.previewable = true;
+    const { port, start } = attached(t, [item], 264);
+    const fits = () => {
+      assert.ok(port.clientWidth > 150);
+      const edge = port.getBoundingClientRect().right;
+      assert.ok(port.scrollWidth <= port.clientWidth + 1, "the wrapper clips part of the table");
+      for (const field of port.querySelectorAll("td, th, input, button")) {
+        const bounds = field.getBoundingClientRect();
+        assert.ok(bounds.width > 1 && bounds.right <= edge + 1, field.localName + " is clipped");
+      }
+    };
+    fits();
+    assert.ok(start());
+    fits();
+  });
+
+  it("keeps a bounded set of summaries across edits, filters, and a distant scroll", async (t) => {
+    const incoming = () => variables(...Array.from({ length: 1000 }, (_, i) => "price_" + i));
+    const { store, port, start } = attached(t, incoming());
+    const rows = () => [...port.querySelectorAll(".variable-row")];
+    const byName = (name) =>
+      rows().find((row) => row.querySelector(".variable-name").textContent === name);
+    const wait = async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    };
+    await wait();
+    assert.ok(rows().length > 4 && rows().length < 150, "the whole namespace was mounted");
+    assert.equal(port.querySelector("table").getAttribute("aria-rowcount"), "1001");
+    assert.equal(byName("price_0").getAttribute("aria-rowindex"), "2");
+    const renderValue = t.mock.method(component, "renderValueCell");
+    const prior = rows().slice(0, 4);
+    const next = incoming();
+    next[0].repr.text = "updated";
+    next[1].type = "changed type";
+    next[2].previewable = true;
+    store.setVariables(next);
+    flush(component);
+    assert.equal(renderValue.mock.callCount(), 3);
+    assert.ok(
+      prior.every((entry, i) => entry === rows()[i]),
+      "refresh moved or rebuilt stable rows",
+    );
+    assert.ok(rows()[0].textContent.includes("updated"));
+    assert.ok(rows()[1].textContent.includes("changed type"));
+    assert.ok(rows()[2].querySelector("button"));
+    renderValue.mock.resetCalls();
+    next[0].repr.text = "live value";
+    store.setVariables(next);
+    flush(component);
+    assert.equal(renderValue.mock.callCount(), 1);
+    const field = start();
+    assert.equal(field.value, "live value");
+    port.scrollTop = port.scrollHeight;
+    port.dispatchEvent(new Event("scroll"));
+    await wait();
+    assert.ok(byName("price_999"));
+    assert.ok(
+      field.isConnected && field === document.activeElement,
+      "a distant scroll lost the active edit",
+    );
+    assert.ok(rows().length < 150);
+    component.stopEditing();
+    flush(component);
+    store.setFilterText("price_8");
+    flush(component);
+    await wait();
+    assert.equal(rows().length, 111);
+    store.setFilterText("");
+    flush(component);
+    await wait();
+    assert.ok(rows().length < 150);
+    port.scrollTop = 0;
+    port.dispatchEvent(new Event("scroll"));
+    await wait();
+    assert.ok(byName("price_0"));
+    assert.equal(port.querySelectorAll("input.variable-editor").length, 0);
+    const old = rows()[0];
+    store.kernel.generation++;
+    store.setVariables(incoming());
+    flush(component);
+    assert.ok(!old.isConnected, "an old kernel row survived replacement");
+  });
+
+  it("tabs through preview buttons across the unmounted rows in both directions", async (t) => {
+    const data = variables(...Array.from({ length: 1000 }, (_, i) => "v_" + i));
+    for (const i of [1, 401, 923]) data[i].previewable = true;
+    const { port } = attached(t, data);
+    const interrupt = t.mock.method(lumine.scrollbars, "interrupt");
+    const button = (index) => port.querySelector('tr[aria-rowindex="' + (index + 2) + '"] button');
+    await new Promise(requestAnimationFrame);
+    button(1).focus();
+    for (const [prior, next] of [
+      [1, 401],
+      [401, 923],
+      [923, 401],
+      [401, 1],
+    ]) {
+      const ev = new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey: next < prior,
+        bubbles: true,
+        cancelable: true,
+      });
+      interrupt.mock.resetCalls();
+      button(prior).dispatchEvent(ev);
+      assert.ok(
+        interrupt.mock.calls.some((call) => call.arguments[0] === port),
+        "Tab must halt wheel inertia before revealing the next preview",
+      );
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const current = button(next);
+      assert.ok(
+        current && current === document.activeElement,
+        "preview " + next + " has keyboard focus",
+      );
+      const box = current.getBoundingClientRect();
+      assert.ok(box.top >= port.querySelector("thead").getBoundingClientRect().bottom - 1);
+      assert.ok(box.bottom <= port.getBoundingClientRect().bottom + 1);
+    }
+  });
+
+  it("keeps the active value through a namespace expansion and rejects old preview clicks", async (t) => {
+    const incoming = (count) => variables(...Array.from({ length: count }, (_, i) => "price_" + i));
+    const data = incoming(60);
+    data[2].previewable = true;
+    const { store, port, start, kernel } = attached(t, data);
+    kernel.requests = [];
+    const preview = port.querySelector("button");
+    const link = port.querySelector(".variable-name-link");
+    const opened = [];
+    session.setExplorer({ explore: (owner, name) => opened.push(name) });
+    const input = start();
+    input.value = "7";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.setSelectionRange(1, 1);
+    const fresh = incoming(1000);
+    fresh[2].previewable = true;
+    store.setVariables(fresh);
+    flush(component);
+    assert.ok(
+      input === document.activeElement && input === port.querySelector(".variable-editor"),
+      "refresh replaced a live input",
+    );
+    assert.equal(input.value, "7");
+    assert.equal(input.selectionEnd, 1);
+    assert.ok(port.querySelectorAll(".variable-row").length < 150);
+    kernel.generation++;
+    preview.click();
+    link.click();
+    assert.deepEqual(opened, []);
+    assert.equal(kernel.requests.length, 0);
+    store.setVariables(fresh);
+    flush(component);
+    assert.ok(!input.isConnected && !preview.isConnected);
+    assert.deepEqual(kernel.executed, []);
+    preview.click();
+    link.click();
+    assert.deepEqual(opened, []);
+    assert.equal(kernel.requests.length, 0);
+    port.querySelector(".variable-name-link").click();
+    assert.deepEqual(opened, ["price_0"]);
+  });
+
+  it("keeps preview ownership across distant scrolls and aborts math before replacing a hidden view", async (t) => {
+    const data = variables(...Array.from({ length: 1000 }, (_, i) => "v_" + i));
+    data[2].previewable = true;
+    data[1].previewable = data[999].previewable = true;
+    const { store, port, kernel } = attached(t, data);
+    const calls = [];
+    t.mock.method(lumine.tools.math, "renderLatexRuns", (_s, { signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      calls.push({ signal, resolve });
+      return promise;
+    });
+    kernel.requests = [];
+    port.querySelectorAll("button")[1].click();
+    assert.equal(kernel.requests.length, 1);
+    kernel.requests[0].finish({
+      outputs: [
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: JSON.stringify([{ name: "v_2", repr: { latex: "$x$" } }]),
+        },
+      ],
+    });
+    await settle();
+    flush(component);
+    assert.equal(calls.length, 1);
+    const latex = component.refs.latex;
+    assert.ok(latex && port.contains(latex.element));
+    port.scrollTop = port.scrollHeight;
+    port.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    assert.ok(port.contains(latex.element), "scrolling retired a pending preview");
+    assert.equal(calls[0].signal.aborted, false);
+    const last = port.querySelector('.variable-row[aria-rowindex="1001"]');
+    assert.ok(last && last.isConnected);
+    component.setVisible(false);
+    assert.equal(calls[0].signal.aborted, true);
+    const changes = t.mock.method(component, "renderRow");
+    port.scrollTop = 0;
+    port.dispatchEvent(new Event("scroll"));
+    store.setVariables(variables("other"));
+    await new Promise(requestAnimationFrame);
+    assert.equal(changes.mock.callCount(), 0);
+    calls[0].resolve([{ kind: "text", text: "old" }]);
+    await latex.ready;
+    assert.equal(latex.element.textContent, "$x$");
+    component.setVisible(true);
+    assert.ok(!port.contains(latex.element));
+    assert.deepEqual(
+      [...port.querySelectorAll(".variable-name")].map((el) => el.textContent),
+      ["other"],
+    );
+    assert.equal(port.scrollTop, 0);
+  });
+
+  it("keeps a distant input in a long named row inside the scrollable dock", async (t) => {
+    const data = variables(...Array.from({ length: 1000 }, (_, i) => "item" + i));
+    const last = data.at(-1);
+    last.name = "long_ident_".repeat(12);
+    last.repr.text = "large_variable_value_".repeat(9);
+    last.type = "LongType".repeat(8);
+    const { port } = attached(t, data, 264);
+    await new Promise(requestAnimationFrame);
+    port.scrollTop = port.scrollHeight;
+    port.dispatchEvent(new Event("scroll"));
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const row = port.querySelector('.variable-row[aria-rowindex="1001"]');
+    assert.ok(row);
+    assert.ok(port.scrollWidth <= port.clientWidth + 1);
+    port.scrollTop = port.scrollHeight;
+    const edge = port.getBoundingClientRect();
+    assert.ok(
+      row.getBoundingClientRect().bottom <= edge.bottom + 1,
+      "the last value stays reachable",
+    );
+    row
+      .querySelector(".variable-value")
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    flush(component);
+    const field = port.querySelector("input.variable-editor");
+    assert.ok(field && field === document.activeElement, "distant field must take focus");
+    assert.ok(field.getBoundingClientRect().right <= edge.right + 1);
+    assert.ok(port.scrollWidth <= port.clientWidth + 1);
+  });
+
   it("assigns an edit only when the value actually changed", async () => {
     // A repr is rarely valid Python — a summary line never is — so blurring
     // an untouched field must not execute `name = <repr>` in the kernel.
