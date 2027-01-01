@@ -128,11 +128,26 @@
         color: var(--text-color-subtle);
       }
 
-      /* Wide equations scroll inside their value cell in a narrow dock. */
-      .repr-image {
+      .variable-preview {
+        margin-inline-start: 0.5em;
+        max-inline-size: calc(100% - 0.5em);
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
+      .variable-preview[aria-expanded="true"] {
+        display: block;
+        margin: 0.35em 0 0;
         max-inline-size: 100%;
+      }
+
+      .repr-image {
+        display: block;
+        max-inline-size: min(100%, 200px);
+        max-block-size: 100px;
         object-fit: contain;
       }
+      /* Wide equations and tables scroll within their value cell. */
       .repr-latex,
       .repr-html,
       .repr-markdown {

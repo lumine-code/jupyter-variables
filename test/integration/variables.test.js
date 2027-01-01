@@ -850,6 +850,56 @@ describe("variables panel", () => {
     assert.ok(!component.element.querySelector("input.variable-editor"));
   });
 
+  it("keeps a wide image and its named preview action inside a narrow value column", async (t) => {
+    const item = { name: "chart", type: "Image", repr: { text: "thumbnail" }, previewable: true };
+    const { kernel, port } = attached(t, [item], 264);
+    kernel.requests = [];
+    const row = port.querySelector(".variable-value");
+    const trigger = row.querySelector("button");
+    const picture = document.createElement("canvas");
+    picture.width = 640;
+    picture.height = 160;
+    const source = picture.toDataURL("image/png").split(",")[1];
+    trigger.click();
+    assert.equal(kernel.requests.length, 1);
+    kernel.requests[0].finish({
+      outputs: [
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: JSON.stringify([{ name: "chart", repr: { png: source } }]),
+        },
+      ],
+    });
+    await settle();
+    flush(component);
+    const image = row.querySelector("img.repr-image");
+    assert.ok(image);
+    await image.decode();
+    assert.equal(image.naturalWidth, 640);
+    const bounds = row.getBoundingClientRect();
+    const box = image.getBoundingClientRect();
+    assert.ok(bounds.width > 1 && bounds.width < 180);
+    assert.ok(
+      box.width > 1 && box.right <= bounds.right + 1,
+      "the image extends beyond its column",
+    );
+    assert.ok(box.height <= 100);
+    assert.ok(port.scrollWidth <= port.clientWidth + 1);
+    const button = row.querySelector("button");
+    assert.equal(button.getAttribute("aria-label"), "Hide preview of chart");
+    assert.equal(button.title, "Hide preview of chart");
+    assert.ok(button.getBoundingClientRect().top >= box.bottom + 2);
+    assert.ok(button.getBoundingClientRect().right <= bounds.right + 1);
+    assert.ok(button.scrollWidth <= button.clientWidth + 1);
+    button.click();
+    flush(component);
+    assert.ok(!row.querySelector("img"), "hidden image is still attached");
+    assert.equal(row.querySelector("button").getAttribute("aria-label"), "Preview chart");
+    assert.equal(row.querySelector("button").title, "Preview chart");
+    assert.equal(kernel.requests.length, 1);
+  });
+
   it("keeps a long name, type, value and input reachable in a narrow pane", (t) => {
     const [item] = variables("identifier_".repeat(12));
     item.type = "LongType".repeat(8);
